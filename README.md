@@ -35,9 +35,9 @@ uv run --locked python -m unittest -v
 ```
 
 Tests generate SF0.01 in isolated temporary databases. They cover concurrent
-squad transactions, stale publication, mixed-lineage rejection, pinned reads,
-contract failure, interrupted builds, process exit before publication, and
-successful recovery.
+squad transactions and competing publishers, stale and mixed-lineage rejection,
+pinned reads, invalid scales, contract failure, interrupted builds, process exit
+before publication, and rollback after the release pointer is updated.
 
 [Design note](design-note.pdf) · [OpenSpec requirements](openspec/specs/verified-releases/spec.md)
 

@@ -4,6 +4,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from math import isfinite
 from threading import Lock
 from time import monotonic
 from types import MappingProxyType
@@ -43,6 +44,12 @@ class Release:
     artifacts: MappingProxyType
 
 
+@dataclass(frozen=True)
+class Candidate:
+    base_id: str | None
+    artifacts: MappingProxyType
+
+
 class Reader:
     def __init__(self, warehouse, release):
         self.warehouse = warehouse
@@ -63,6 +70,8 @@ class Reader:
 
 class Warehouse:
     def __init__(self, path, scale):
+        if not isfinite(scale) or scale <= 0:
+            raise ValueError("TPC-H scale must be finite and positive")
         self.path = str(path)
         self.publish_lock = Lock()
         self.scale = scale
@@ -128,7 +137,7 @@ class Warehouse:
                 for name, future in pending.items():
                     manifest[name] = future.result()
                     rebuilt.add(name)
-        return manifest
+        return Candidate(base.id, MappingProxyType(manifest))
 
     def _build_product(self, name, inputs, log):
         product = PRODUCTS[name]
@@ -171,13 +180,13 @@ class Warehouse:
         rows = connection.execute(f"SELECT count(*) FROM {artifact}").fetchone()[0]
         return {"rows": rows, "schema": True, "grain": True, "reconciled": True}
 
-    def publish(self, base, manifest):
-        manifest = dict(manifest)
+    def publish(self, candidate):
+        manifest = dict(candidate.artifacts)
         release_id = uuid4().hex
         with self.publish_lock, self.connection() as connection, transaction(connection):
             current = connection.execute("SELECT id FROM active_release WHERE slot = 1").fetchone()[0]
-            if current != base.id:
-                raise StaleRelease(f"base {base.id} was superseded by {current}")
+            if current != candidate.base_id:
+                raise StaleRelease(f"base {candidate.base_id} was superseded by {current}")
             if manifest.keys() != PRODUCTS.keys():
                 raise PublicationError("Release must contain exactly the declared products")
             for name, product in PRODUCTS.items():
