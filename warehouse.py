@@ -26,10 +26,6 @@ class StaleRelease(PublicationError):
     pass
 
 
-class BuildInterrupted(RuntimeError):
-    pass
-
-
 @contextmanager
 def transaction(connection):
     connection.execute("BEGIN")
@@ -114,7 +110,7 @@ class Warehouse:
             raise PublicationError("No verified release is available")
         return Reader(self, release)
 
-    def build(self, base, refresh, *, log=print, fault=None, interrupt_after=None):
+    def build(self, base, refresh, *, log=print):
         levels = list(dependency_levels())
         refresh = set(refresh)
         if refresh - PRODUCTS.keys():
@@ -128,23 +124,19 @@ class Warehouse:
                     product = PRODUCTS[name]
                     if name not in manifest or name in refresh or rebuilt.intersection(product.dependencies):
                         inputs = {dep: manifest[dep] for dep in product.dependencies}
-                        pending[name] = pool.submit(self._build_product, name, inputs, log, fault == name)
+                        pending[name] = pool.submit(self._build_product, name, inputs, log)
                 for name, future in pending.items():
                     manifest[name] = future.result()
                     rebuilt.add(name)
-                    if name == interrupt_after:
-                        raise BuildInterrupted(f"Stopped after verifying {name}")
         return manifest
 
-    def _build_product(self, name, inputs, log, corrupt):
+    def _build_product(self, name, inputs, log):
         product = PRODUCTS[name]
         artifact = "artifact_" + uuid4().hex
         with self.connection() as connection, transaction(connection):
             log(f"START {monotonic():.3f} {product.owner}: {name}")
             sql = product.sql.format_map(inputs)
             connection.execute(f"CREATE TABLE {artifact} AS {sql}")
-            if corrupt:
-                connection.execute(f"UPDATE {artifact} SET net = net + 1")
             checks = self._verify(connection, name, artifact)
             connection.execute(
                 "INSERT INTO verified_artifact VALUES (?, ?, ?, ?, ?, ?)",
@@ -155,12 +147,12 @@ class Warehouse:
 
     def _verify(self, connection, name, artifact):
         product = PRODUCTS[name]
-        reference = "reference_" + uuid4().hex
-        connection.execute(f"CREATE TEMP TABLE {reference} AS {product.reference}")
+        connection.execute(f"CREATE TEMP TABLE raw_reference AS {product.reference}")
+
         def schema(table):
             return [row[:2] for row in connection.execute(f"DESCRIBE {table}").fetchall()]
 
-        if schema(artifact) != schema(reference):
+        if schema(artifact) != schema("raw_reference"):
             raise ContractError(f"{name}: schema mismatch")
         grain = ", ".join(product.grain)
         has_null = " OR ".join(f"{column} IS NULL" for column in product.grain)
@@ -170,9 +162,9 @@ class Warehouse:
         """).fetchone():
             raise ContractError(f"{name}: duplicate or null grain")
         if connection.execute(f"""
-            (SELECT * FROM {artifact} EXCEPT ALL SELECT * FROM {reference})
+            (SELECT * FROM {artifact} EXCEPT ALL SELECT * FROM raw_reference)
             UNION ALL
-            (SELECT * FROM {reference} EXCEPT ALL SELECT * FROM {artifact})
+            (SELECT * FROM raw_reference EXCEPT ALL SELECT * FROM {artifact})
             LIMIT 1
         """).fetchone():
             raise ContractError(f"{name}: raw-source reconciliation failed")

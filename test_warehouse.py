@@ -1,12 +1,15 @@
 import subprocess
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
+from unittest.mock import patch
 
 from demo import REPORT, SALES, SHARED
-from warehouse import BuildInterrupted, ContractError, PublicationError, StaleRelease, Warehouse
+from products import PRODUCTS
+from warehouse import ContractError, PublicationError, StaleRelease, Warehouse
 
 
 def quiet(_message):
@@ -59,13 +62,21 @@ class WarehouseTests(unittest.TestCase):
         self.assertEqual(candidate.keys(), self.base.artifacts.keys())
 
     def test_failed_contract_keeps_previous_release(self):
-        with self.assertRaisesRegex(ContractError, "raw-source reconciliation"):
-            self.warehouse.build(self.base, (SHARED,), log=quiet, fault=SALES)
+        sales = PRODUCTS[SALES]
+        incorrect = replace(sales, sql=sales.sql.replace("sum(net) AS net", "sum(net) + 1 AS net"))
+        with patch.dict(PRODUCTS, {SALES: incorrect}):
+            with self.assertRaisesRegex(ContractError, "raw-source reconciliation"):
+                self.warehouse.build(self.base, (SHARED,), log=quiet)
         self.assertEqual(self.warehouse.reader().release, self.base)
 
     def test_interrupted_build_recovers_after_reopen(self):
-        with self.assertRaises(BuildInterrupted):
-            self.warehouse.build(self.base, (SHARED,), log=quiet, interrupt_after=SHARED)
+        def interrupt(message):
+            event, _, product, _ = message.split(maxsplit=3)
+            if event == "VERIFIED" and product == SHARED:
+                raise InterruptedError("Stopped after verifying the shared model")
+
+        with self.assertRaises(InterruptedError):
+            self.warehouse.build(self.base, (SHARED,), log=interrupt)
         reopened = Warehouse(self.path, 0.01)
         self.assertEqual(reopened.reader().release, self.base)
         recovered = reopened.publish(self.base, reopened.build(self.base, (SHARED,), log=quiet))
