@@ -59,8 +59,7 @@ class Reader:
         return self._read(product, "SELECT count(*) FROM {}")[0][0]
 
     def sample(self, product):
-        order = ", ".join(PRODUCTS[product].grain)
-        return self._read(product, "SELECT * FROM {} ORDER BY " + order + " LIMIT 3")
+        return self._read(product, "SELECT * FROM {} ORDER BY ALL LIMIT 3")
 
     def _read(self, product, query):
         table = self.release.artifacts[product]
@@ -74,13 +73,22 @@ class Warehouse:
             raise ValueError("TPC-H scale must be finite and positive")
         self.path = str(path)
         self.publish_lock = Lock()
+        self.connection_lock = Lock()
         self.scale = scale
         with self.connection() as connection:
             connection.install_extension("tpch")
         self.source = self._initialize()
 
+    @contextmanager
     def connection(self):
-        return duckdb.connect(self.path, config={"threads": 2})
+        # DuckDB can race when one thread opens the file as another closes its last handle.
+        with self.connection_lock:
+            connection = duckdb.connect(self.path, config={"threads": 2})
+        try:
+            yield connection
+        finally:
+            with self.connection_lock:
+                connection.close()
 
     def _initialize(self):
         with self.connection() as connection, transaction(connection):
@@ -125,13 +133,16 @@ class Warehouse:
         if refresh - PRODUCTS.keys():
             raise ValueError(f"Unknown products: {sorted(refresh - PRODUCTS.keys())}")
         manifest = dict(base.artifacts)
+        with self.connection() as connection:
+            catalog = self._artifact_catalog(connection, manifest)
         rebuilt = set()
         with ThreadPoolExecutor(max_workers=2) as pool:
             for level in levels:
                 pending = {}
                 for name in level:
                     product = PRODUCTS[name]
-                    if name not in manifest or name in refresh or rebuilt.intersection(product.dependencies):
+                    needs_rebuild = not self._has_current_evidence(name, catalog.get(manifest.get(name)))
+                    if needs_rebuild or name in refresh or rebuilt.intersection(product.dependencies):
                         inputs = {dep: manifest[dep] for dep in product.dependencies}
                         pending[name] = pool.submit(self._build_product, name, inputs, log)
                 for name, future in pending.items():
@@ -180,6 +191,24 @@ class Warehouse:
         rows = connection.execute(f"SELECT count(*) FROM {artifact}").fetchone()[0]
         return {"rows": rows, "schema": True, "grain": True, "reconciled": True}
 
+    def _artifact_catalog(self, connection, manifest):
+        rows = connection.execute("""
+            SELECT a.id, a.product, a.source, a.contract, a.inputs, a.checks
+            FROM verified_artifact a
+            JOIN duckdb_tables() t ON a.id = t.table_name
+            WHERE t.database_name = current_database() AND t.schema_name = 'main'
+              AND a.id IN (SELECT unnest(?::VARCHAR[]))
+        """, [list(manifest.values())]).fetchall()
+        return {row[0]: row[1:] for row in rows}
+
+    def _has_current_evidence(self, name, row):
+        if row is None or row[:3] != (name, self.source, PRODUCTS[name].contract):
+            return False
+        checks = json.loads(row[4]) if row[4] is not None else None
+        return isinstance(checks, dict) and all(
+            checks.get(check) is True for check in ("schema", "grain", "reconciled")
+        )
+
     def publish(self, candidate):
         manifest = dict(candidate.artifacts)
         release_id = uuid4().hex
@@ -189,18 +218,13 @@ class Warehouse:
                 raise StaleRelease(f"base {candidate.base_id} was superseded by {current}")
             if manifest.keys() != PRODUCTS.keys():
                 raise PublicationError("Release must contain exactly the declared products")
+            catalog = self._artifact_catalog(connection, manifest)
             for name, product in PRODUCTS.items():
                 inputs = {dep: manifest[dep] for dep in product.dependencies}
-                row = connection.execute("""
-                    SELECT product, source, contract, inputs, checks
-                    FROM verified_artifact WHERE id = ?
-                """, [manifest[name]]).fetchone()
-                if row is None or row[:3] != (name, self.source, product.contract):
-                    raise PublicationError(f"{name}: matching verification evidence is missing")
-                checks = json.loads(row[4])
-                if any(checks.get(check) is not True for check in ("schema", "grain", "reconciled")):
-                    raise PublicationError(f"{name}: contract checks did not pass")
-                if json.loads(row[3]) != inputs:
+                row = catalog.get(manifest[name])
+                if not self._has_current_evidence(name, row):
+                    raise PublicationError(f"{name}: matching verification evidence or artifact is missing")
+                if row[3] is None or json.loads(row[3]) != inputs:
                     raise PublicationError(f"{name}: artifact inputs differ from release manifest")
             connection.execute("INSERT INTO release VALUES (?, ?)", [release_id, json.dumps(manifest)])
             connection.execute("UPDATE active_release SET id = ? WHERE slot = 1", [release_id])

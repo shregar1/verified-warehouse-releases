@@ -34,10 +34,11 @@ installation can require network access.
 uv run --locked python -m unittest -v
 ```
 
-Tests generate SF0.01 in isolated temporary databases. They cover concurrent
-squad transactions and competing publishers, stale and mixed-lineage rejection,
-pinned reads, invalid scales, contract failure, interrupted builds, process exit
-before publication, and rollback after the release pointer is updated.
+Tests generate SF0.01 in isolated temporary databases. They cover competing
+publishers and concurrent readers, stale or missing artifacts, contract upgrades,
+schema and grain faults, and an independent Python check of the monthly totals.
+They also exercise DuckDB memory exhaustion and abrupt process exit on both sides
+of the publication commit.
 
 [Design note](design-note.pdf) · [OpenSpec requirements](openspec/specs/verified-releases/spec.md)
 

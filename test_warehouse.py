@@ -1,14 +1,18 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import json
 import subprocess
 import sys
 import unittest
+from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Barrier
+from threading import Barrier, BrokenBarrierError, Event
 from types import MappingProxyType
 from unittest.mock import patch
+
+import duckdb
 
 from demo import REPORT, SALES, SHARED
 from products import PRODUCTS
@@ -155,6 +159,221 @@ os._exit(42)
             self.assertEqual(connection.execute("SELECT count(*) FROM release").fetchone(), (1,))
         recovered = warehouse.publish(candidate)
         self.assertEqual(warehouse.reader().release, recovered)
+
+    def test_contract_upgrade_rebuilds_impacted_products(self):
+        warehouse = self.warehouse
+        product = PRODUCTS[SHARED]
+        with patch.dict(PRODUCTS, {SHARED: replace(product, contract=product.contract + 1)}):
+            upgraded = warehouse.publish(warehouse.build(self.base, (), log=quiet))
+
+        for name in PRODUCTS:
+            self.assertNotEqual(upgraded.artifacts[name], self.base.artifacts[name])
+        self.assertEqual(warehouse.active(), upgraded)
+
+    def test_reader_samples_pinned_schema_after_contract_change(self):
+        warehouse = self.warehouse
+        pinned = warehouse.reader()
+        expected = pinned.sample(REPORT)
+        product = PRODUCTS[REPORT]
+        changed = replace(
+            product,
+            contract=product.contract + 1,
+            grain=("report_month",),
+            sql=product.sql.replace("SELECT month, coalesce", "SELECT month AS report_month, coalesce"),
+            reference=product.reference.replace("SELECT month, sum(net)", "SELECT month AS report_month, sum(net)"),
+        )
+        with patch.dict(PRODUCTS, {REPORT: changed}):
+            warehouse.publish(warehouse.build(self.base, (), log=quiet))
+            self.assertEqual(warehouse.reader().sample(REPORT), expected)
+            self.assertEqual(pinned.sample(REPORT), expected)
+
+    def test_contract_rejects_independent_schema_and_grain_faults(self):
+        warehouse = self.warehouse
+        original = PRODUCTS[SALES]
+        mutations = (
+            ("schema mismatch", "SELECT * EXCLUDE (net) FROM ({sql})"),
+            ("duplicate or null grain", "SELECT * FROM ({sql}) UNION ALL SELECT * FROM ({sql})"),
+            ("duplicate or null grain", "SELECT * REPLACE (NULL::DATE AS order_date) FROM ({sql})"),
+            ("raw-source reconciliation", "SELECT * FROM ({sql}) LIMIT 1"),
+        )
+        for expected, wrapper in mutations:
+            with self.subTest(wrapper=wrapper):
+                broken = replace(original, sql=wrapper.format(sql=original.sql))
+                with patch.dict(PRODUCTS, {SALES: broken}):
+                    with self.assertRaisesRegex(ContractError, expected):
+                        warehouse.build(self.base, (SALES,), log=quiet)
+                self.assertEqual(warehouse.reader().release, self.base)
+        with warehouse.connection() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM verified_artifact").fetchone(),
+                             (len(PRODUCTS),))
+
+    def test_missing_verified_table_cannot_publish(self):
+        warehouse = self.warehouse
+        candidate = warehouse.build(self.base, (SALES,), log=quiet)
+        with warehouse.connection() as connection:
+            connection.execute(f"DROP TABLE {candidate.artifacts[SALES]}")
+        with self.assertRaisesRegex(PublicationError, "artifact is missing"):
+            warehouse.publish(candidate)
+        self.assertEqual(warehouse.reader().release, self.base)
+
+    def test_missing_base_table_rebuilds_its_descendants(self):
+        warehouse = self.warehouse
+        with warehouse.connection() as connection:
+            connection.execute(f"DROP TABLE {self.base.artifacts[SALES]}")
+        repaired = warehouse.publish(warehouse.build(self.base, (), log=quiet))
+        self.assertNotEqual(repaired.artifacts[SALES], self.base.artifacts[SALES])
+        self.assertNotEqual(repaired.artifacts[REPORT], self.base.artifacts[REPORT])
+        self.assertEqual(repaired.artifacts[SHARED], self.base.artifacts[SHARED])
+        self.assertGreater(warehouse.reader().count(SALES), 0)
+
+    def test_invalid_dependency_graph_does_not_stage_artifacts(self):
+        warehouse = self.warehouse
+        original = PRODUCTS[SHARED]
+        for dependency in (REPORT, "unknown"):
+            with self.subTest(dependency=dependency):
+                with patch.dict(PRODUCTS, {SHARED: replace(original, dependencies=(dependency,))}):
+                    with self.assertRaisesRegex(ValueError, "Cycle or unknown dependency"):
+                        warehouse.build(self.base, (SALES,), log=quiet)
+        with warehouse.connection() as connection:
+            self.assertEqual(
+                connection.execute("SELECT count(*) FROM verified_artifact").fetchone(),
+                (len(PRODUCTS),),
+            )
+        self.assertEqual(warehouse.active(), self.base)
+
+    def test_process_exit_on_both_sides_of_publication_commit(self):
+        child = """
+import os
+import sys
+from contextlib import contextmanager
+from unittest.mock import patch
+
+import duckdb
+import warehouse
+from demo import SALES
+
+db = warehouse.Warehouse(sys.argv[1], .01)
+candidate = db.build(db.active(), (SALES,), log=lambda _: None)
+original = warehouse.transaction
+
+@contextmanager
+def crash(connection):
+    with original(connection):
+        yield
+        if sys.argv[2] == "before":
+            os._exit(42)
+    os._exit(42)
+
+with patch("warehouse.transaction", crash):
+    db.publish(candidate)
+"""
+        for timing, expected_releases in (("before", 1), ("after", 2)):
+            with self.subTest(timing=timing):
+                process = subprocess.run(
+                    [sys.executable, "-c", child, str(self.path), timing], timeout=30
+                )
+                self.assertEqual(process.returncode, 42)
+                reopened = Warehouse(self.path, 0.01)
+                reader = reopened.reader()
+                with reopened.connection() as connection:
+                    self.assertEqual(
+                        connection.execute("SELECT count(*) FROM release").fetchone(),
+                        (expected_releases,),
+                    )
+                self.assertEqual(reader.release == self.base, timing == "before")
+                for name in PRODUCTS:
+                    self.assertGreater(reader.count(name), 0)
+
+    def test_concurrent_reader_sessions_remain_consistent(self):
+        warehouse = self.warehouse
+        ready = Barrier(5)
+        stop = Event()
+
+        def read_until_done():
+            try:
+                pinned = warehouse.reader()
+                expected = pinned.sample(REPORT)
+                ready.wait(timeout=10)
+            except BaseException:
+                ready.abort()
+                raise
+            reads = 0
+            while not stop.is_set():
+                self.assertEqual(pinned.release, self.base)
+                self.assertEqual(pinned.sample(REPORT), expected)
+                current = warehouse.reader()
+                self.assertEqual(current.release.artifacts.keys(), PRODUCTS.keys())
+                self.assertEqual(current.sample(REPORT), expected)
+                with warehouse.connection() as connection:
+                    catalog = warehouse._artifact_catalog(connection, current.release.artifacts)
+                for name, artifact in current.release.artifacts.items():
+                    expected_inputs = {
+                        dep: current.release.artifacts[dep] for dep in PRODUCTS[name].dependencies
+                    }
+                    self.assertEqual(json.loads(catalog[artifact][3]), expected_inputs)
+                reads += 1
+            return reads
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            readers = [pool.submit(read_until_done) for _ in range(4)]
+            try:
+                ready.wait(timeout=10)
+                release = self.base
+                for _ in range(6):
+                    release = warehouse.publish(warehouse.build(release, (SALES,), log=quiet))
+            except BrokenBarrierError:
+                for reader in readers:
+                    error = reader.exception(timeout=10)
+                    if error is not None and not isinstance(error, BrokenBarrierError):
+                        raise error
+                raise
+            finally:
+                stop.set()
+            for reader in readers:
+                self.assertGreater(reader.result(timeout=10), 0)
+        self.assertEqual(warehouse.active(), release)
+        with warehouse.connection() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) FROM release").fetchone(), (7,))
+
+    def test_duckdb_memory_exhaustion_leaves_release_readable(self):
+        warehouse = self.warehouse
+        with warehouse.connection() as connection:
+            limit, = connection.execute("SELECT current_setting('memory_limit')").fetchone()
+            connection.execute("SET memory_limit = '2MB'")
+            try:
+                with self.assertRaises(duckdb.OutOfMemoryException):
+                    warehouse.build(self.base, (SHARED,), log=quiet)
+            finally:
+                connection.execute("SET memory_limit = ?", [limit])
+            self.assertEqual(connection.execute("SELECT count(*) FROM verified_artifact").fetchone(),
+                             (len(PRODUCTS),))
+        self.assertEqual(warehouse.reader().release, self.base)
+        retry = warehouse.publish(warehouse.build(self.base, (SHARED,), log=quiet))
+        self.assertEqual(warehouse.active(), retry)
+
+    def test_all_months_match_an_independent_python_oracle(self):
+        expected = defaultdict(lambda: [0, 0, 0])
+        with self.warehouse.connection() as connection:
+            order_months = {
+                key: date.replace(day=1)
+                for key, date in connection.execute("SELECT o_orderkey, o_orderdate FROM orders").fetchall()
+            }
+            raw = connection.execute("""
+                SELECT l_orderkey, l_extendedprice, l_discount, l_shipdate, l_receiptdate, l_commitdate
+                FROM lineitem
+            """).fetchall()
+            for order, price, discount, ship_date, receipt, commit in raw:
+                expected[order_months[order]][0] += price * (1 - discount)
+                shipped = expected[ship_date.replace(day=1)]
+                shipped[1] += 1
+                shipped[2] += receipt <= commit
+
+            table = self.base.artifacts[REPORT]
+            actual = {
+                month: [net, shipped, on_time]
+                for month, net, shipped, on_time in connection.execute(f"SELECT * FROM {table}").fetchall()
+            }
+        self.assertEqual(actual, dict(expected))
 
 
 if __name__ == "__main__":
