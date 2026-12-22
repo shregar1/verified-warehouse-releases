@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.demo/
+
+# Generated databases at custom demo paths
+*.duckdb
+*.duckdb.wal
