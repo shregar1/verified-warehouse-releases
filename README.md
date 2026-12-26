@@ -1,47 +1,136 @@
-# Verified warehouse releases
+# Lattice (Python)
 
-Two squads build Sales and Fulfillment products concurrently over a shared
-TPC-H model. Readers pin a verified release, and a publication race demonstrates
-why a candidate can pass its contract and still be stale.
+Lattice is a FastAPI backend with an admin document upload API. It runs locally with files and uses PostgreSQL and a private S3-compatible bucket in production.
 
-## Run the demo
+## Run locally
 
-From the project directory, with [uv](https://docs.astral.sh/uv/) and Python 3.11
-or newer available:
+Use Python 3.11 or newer and uv (CI pins uv 0.11.6). From a fresh checkout run
 
 ```sh
-uv run --locked python demo.py
+make install
+cp .env.example .env
+make simulate
+make run
 ```
 
-The first run installs pinned DuckDB and its matching TPC-H extension, generates
-SF1 locally, and publishes all four products. It stages a Sales candidate,
-publishes a competing shared-model refresh, rejects the stale candidate, and
-rebuilds Sales and Reporting on the new release. Look for `REJECTED` and
-`RECOVERED` and compare the release IDs on the `BASE`, `UPSTREAM RELEASE`, and
-`PINNED` lines. Sales and Fulfillment print monotonic timestamps so their
-execution overlap is visible.
+Open [the development API docs](http://127.0.0.1:8000/docs). `main:app` loads `.env` and builds the server with `application.create_app()`. The `lattice-api` command also runs it. With no service URLs or bucket configured, the development app writes a UUID-named `.bin` object and a `.json` metadata record under `LOCAL_DOCUMENT_DIR`. Signing keys left empty in development are random for each app instance.
 
-The database defaults to `.demo/warehouse.duckdb`. Rerunning uses the existing
-source snapshot and stages new artifact versions. Use `--db PATH` for a separate
-database and `--scale 0.01` for a quicker run. Use a new path when changing
-scale. Allow several GB of disk space at SF1 since historical versions are kept.
-Run a single demo process per database. Initial dependency and extension
-installation can require network access.
+`make simulate` runs the API in memory with a temporary directory, its own signing keys and no remote services. It verifies missing credentials, a successful upload and a duplicate. The installed command is `lattice-simulate --strict`. Strict mode fails on errors, an empty suite or a missing API journey.
 
-## Run the tests
+### Try an authenticated upload
+
+For local testing only, stop any existing development server and run this in a fresh shell using the example settings. It creates temporary keys for the server and prints one development token.
 
 ```sh
-uv run --locked python -m unittest -v
+export JWT_SECRET="$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export JWT_REFRESH_SECRET="$(.venv/bin/python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+.venv/bin/python -c 'from utilities.security.jwt import JWTUtility; print(JWTUtility().create_access_token("local-admin", user_type_code="ADMIN"))'
+make run
 ```
 
-Tests generate SF0.01 in isolated temporary databases. They cover competing
-publishers and concurrent readers, stale or missing artifacts, contract upgrades,
-schema and grain faults, and an independent Python check of the monthly totals.
-They also exercise DuckDB memory exhaustion and abrupt process exit on both sides
-of the publication commit.
+Paste the token into **Authorize** in the development docs. Open `POST /api/v1/admin/document/{urn}/upload`, enter a fresh UUID and submit one nonempty multipart field named `file`. The maximum file size is 25 MiB. Supported files are PDF, DOCX, RTF and UTF-8 TXT. File checks verify extensions and basic content structure. Use a separate malware scanner before distributing untrusted documents.
 
-[Design note](design-note.pdf) · [OpenSpec requirements](openspec/specs/verified-releases/spec.md)
+A successful request returns 201 with the document's URN, filename, content type, size and creation time under `data`. Reusing the UUID returns 409. Missing or invalid credentials return 401, disallowed roles return 403 and oversized files return 413. Match `transactionUrn` to the `x-transaction-urn` header and server log when investigating failures.
 
-The supported consumer interface is `Warehouse.reader()`. Each call opens a
-session that pins a release and exposes product counts and sample rows. The
-demo assumes trusted SQL and exclusive warehouse file ownership.
+## Verify changes
+
+`make check` runs Ruff lint and format checks, pytest and the strict simulation. Set `LATTICE_TEST_DATABASE_URL` and `LATTICE_TEST_REDIS_URL` **only to disposable test services** to include the integration tests. They create tables and write test data. Without those URLs, the integration tests skip. [CI](.github/workflows/checks.yml) runs both Python 3.11 and 3.13 with PostgreSQL 17 and Redis 7, then tests the installed wheel and minimal distribution outside the checkout's import path.
+
+## Deploy
+
+The [release runbook](docs/release.md) covers the locked wheel, Linux service, staging checks, promotion and automatic rollback. See also [backups and recovery](docs/backup.md), [monitoring](docs/monitoring.md) and [optional MCP](docs/mcp.md). The manual setup below explains the underlying service requirements.
+
+1. Build the locked runtime with `uv sync --locked --no-editable --extra aws`. Production entry points require `LATTICE_ENV=production`, `LATTICE_STAGE` set to staging or production, a dedicated `METRICS_TOKEN`, shared Redis and an explicit `DOCUMENT_SCAN_POLICY`. Use `required` with `CLAMD_SOCKET` for scanned documents. Reserve `private-only` for isolated documents that will remain inaccessible for processing or distribution. Managed deployments also require `LATTICE_INGRESS_URL`.
+2. Configure `DATABASE_URL` with one explicit host and database, and `STORAGE_BUCKET` with a private bucket. Grant the service permission to check the bucket, write and read objects and delete failed uploads. Use workload credentials or both storage key settings. Set `STORAGE_REGION` and, for custom S3 endpoints, `STORAGE_ENDPOINT_URL`. Generic SDK endpoint overrides are ignored to keep the binding consistent.
+3. Set independent random `JWT_SECRET` and `JWT_REFRESH_SECRET` values of at least 32 bytes each. Share the appropriate keys with the trusted issuer and across workers. The API expects HS256 bearer tokens and has no public login or token endpoint. Required claims are `sub`, `iss` (default `lattice`), `aud` (default `lattice-api`), `iat`, `exp`, `jti` and `type=access`. Uploads require `user_type_code=ADMIN`. The subject owns the document. Include `tenant_urn` when applying tenant policy.
+4. Follow the [first installation and upgrade procedure](docs/release.md#first-installation-or-upgrade-from-an-unmanaged-release). Back up existing data, confirm the migration and runtime targets match, apply migrations and provision the storage binding once. The application needs SELECT on `public.lattice_storage`, SELECT and INSERT on `public.document`, USAGE on its ID sequence and SELECT, INSERT and DELETE on `public.upload_attempt`, plus INSERT on `public.transaction_log` and `public.staff_access_log`. Only the provisioning role should insert the binding. Append numbered migrations and leave released SQL unchanged.
+5. Run the ASGI server behind your TLS ingress. For a same-host proxy use `.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log`. Set `TRUSTED_PROXY_CIDRS` to the ingress addresses that supply client IPs. Set ingress timeouts, rate limits, HTTPS headers and an aggregate request limit with room for multipart overhead. Budget temporary disk and memory for concurrent uploads. Each validated file is read into memory before storage.
+6. Check `GET /health` for liveness and `GET /ready` for readiness. Both are public. Readiness returns 503 on failed storage or metadata checks, or before the first configured blacklist load. Test one real staging upload and confirm its object and row before promoting the release. Monitor latency, 5xx responses, policy refresh failures and upload cleanup logs.
+
+For rollback, drain the new workers and restore the previous application release. Keep the additive schema and uploaded objects. Object storage and SQL commit separately. Each PostgreSQL upload reserves a durable key before PUT. Confirmed conflicts clean up only their own object. Uncertain attempts are preserved for reconciliation. Start with `python -m scripts.reconcile_uploads` in report-only mode and follow the [recovery procedure](docs/release.md#reconcile-documents).
+
+### HTTP logging
+
+With `DATABASE_URL` configured, migration `0004_middleware_logs.sql` creates `public.transaction_log` and `public.staff_access_log`. Give the runtime role INSERT on both. Readiness checks these grants. Local development without PostgreSQL uses `middleware.sqlite3` in the configured local document directory. PostgreSQL failures never redirect writes to SQLite.
+
+Each HTTP request other than `/health`, `/ready` and `/metrics` queues a transaction summary with its method, route template or `unmatched`, status, elapsed time, timestamp, transaction URN and available user and tenant identifiers. A bounded worker batches inserts and drains for up to five seconds at shutdown. Overload, database errors or an abrupt shutdown can lose summaries. Each loss increments `lattice_transaction_log_drops_total`. A short status line for every request, probes included, also goes to stderr. Query strings, credentials and bodies are excluded.
+
+Successful admin reads of document metadata, including MCP reads, require a committed staff access row before the response starts. A failed write returns HTTP 500 without the metadata. The row identifies the operation, data kind, document, user, tenant and client IP. Use the response's `X-Transaction-URN` to look up `transaction_urn` in either table. A failed staff write increments `lattice_staff_access_log_failures_total`. Restrict access to both tables and their backups. The supplied `lattice-prune` timer deletes transaction summaries after 90 days and keeps staff access rows unless you pass `--staff-days`.
+
+### Shared quotas and optional services
+
+- **MongoDB** — Setting `MONGO_URL` enables the blacklist and switches config reads to MongoDB. Use `MONGO_DATABASE` to select the database. With provisioning credentials, run `.venv/bin/python -m scripts.provision_blacklist` once for indexes. To import existing JSON configs from a source checkout, run `.venv/bin/python -m scripts.import_configs`. A failed first blacklist read blocks protected requests. Subsequent failures retain the last good snapshot until `BLACKLIST_MAX_STALE_SECONDS` (default 300) elapses. Protected requests and readiness then return 503 until recovery.
+- **Redis** — Set `REDIS_URL` for shared cache state. Rate limiting uses `RATE_LIMIT_REDIS_URL`, falling back to `REDIS_URL`. The default upload limit is 100 requests in 60 seconds per IP and per authenticated account. Authentication runs first, so rate-limit unauthenticated traffic at ingress. Probes are exempt. Missing or unavailable Redis results in worker-local state. Use shared Redis for consistent limits across workers. Only accepted quota checks charge budgets. When Redis is configured, coordination operations such as `SET NX` and `GETDEL` propagate connection failures.
+- **Providers** — Extras include `aws`, `mcp`, `payments`, `images`, `faker` and `dev`. S3 listings follow pagination and accept a total `max_keys` limit. SQS raises `QueueError` on failure and returns an empty list on an idle poll. Check payment results and reconcile uncertain orders before retrying. LLM selection accepts `provider:model` and comma-separated `LLM_FALLBACKS`. The aliases `anthropic` and `vercel` select `claude` and `vercel_gateway`. A requested JSON schema is validated on each attempt. Stripe checkout verifies the payment URN. Supply the expected `payment_urn` when retrieving a session.
+
+## Extend the backend
+
+A request passes through the controller, orchestrator, service, repository and model. See [UploadController](controllers/api/v1/upload.py), [UploadOrchestrator](orchestrator/api/v1/upload.py) and [UploadService](services/upload.py) for a working example. Register a new class in `constants/layer/` and the corresponding factory. Register each API definition, controller and simulation journey together.
+
+FastAPI resolves constructor dependencies per request. Use `app.dependency_overrides` for async test providers or pass `storage=` and `records=` to `create_app(Settings(...))`. The application lifespan closes its own clients. Callers own injected resources.
+
+A model with `__tablename__` gets a SQLAlchemy `__table__` from its fields. For example
+
+```python
+class Order(IModel):
+    __tablename__ = "order"
+
+    id: int
+    urn: UUID
+    user_id: int = ForeignKeyField(references="public.user.id")
+    code: str = StringField(max_length=20)
+    total: Decimal = MoneyField()
+    note: str | None = TextField(default=None)
+
+    @property
+    def entity(self) -> str:
+        return "Order"
+
+
+class OrderRepository(IRepository):
+    def __init__(
+        self,
+        *args: Any,
+        order: type[Order] = Depends(ModelDependency(key=Model.ORDER)),
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(*args, model=order, order=order, **kwargs)
+
+    async def list_by_user(self, user_id: int) -> list[Order]:
+        order = self.order.__table__
+        query = select(order).where(order.c.user_id == user_id)
+        return await self.run_query(
+            query=query,
+        )
+
+    @property
+    def entity(self) -> str:
+        return "OrderRepository"
+```
+
+Pydantic validates models in Python. Column types and checks describe relational constraints such as minimum lengths, numeric bounds, multiples, uniqueness and explicit foreign keys. Mirror them in SQL migrations for direct database writes. Request-specific rules belong on DTOs.
+
+For a locking read followed by a write, use `async with db.transaction():` in the service. Inject the same `PostgresDatabaseUtility` into each participating repository and run the operations in the same asyncio task. Nested transactions use savepoints. A repository lock requires an active transaction.
+
+| Layer | Base class | Interface |
+|---|---|---|
+| `agents/` | `AgentLayer` | `IAgent` |
+| `configurations/` | `ConfigurationLayer` | `IConfiguration` |
+| `constants/` | `ConstantLayer` | `IConstant` |
+| `controllers/` | `ControllerLayer` | `IController` |
+| `decorators/` | `DecoratorLayer` | `IDecorator` |
+| `dependencies/` | `DependencyLayer` | `IDependency` |
+| `dtos/` | `DTOLayer` | `IDTO` |
+| `exceptions/` | `ExceptionLayer` | `IException` |
+| `factories/` | `FactoryLayer` | `IFactory` |
+| `middlewares/` | `MiddlewareLayer` | `IMiddleware` |
+| `models/` | `ModelLayer` | `IModel` |
+| `orchestrator/` | `OrchestratorLayer` | `IOrchestrator` |
+| `repositories/` | `RepositoryLayer` | `IRepository` |
+| `services/` | `ServiceLayer` | `IService` |
+| `tests/` | `TestLayer` | `ITest` |
+| `utilities/` | `UtilityLayer` | `IUtility` |
+
+## Optional document metadata and MCP
+
+Set `LATTICE_DOCUMENT_READ=true` to enable `GET /api/v1/admin/document/{urn}`. Only the signed-in admin who owns the document in the same tenant can read its metadata. The default remains upload-only. The optional `DOCUMENT_READER` agent can call this read operation through MCP and cannot upload or download files. See [MCP setup and the external sign-in contract](docs/mcp.md).
