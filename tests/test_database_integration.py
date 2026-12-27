@@ -162,3 +162,20 @@ async def test_log_readiness_requires_a_writable_connection(tmp_path):
             await connection.exec_driver_sql("SET TRANSACTION READ ONLY")
             assert not await logs.ready()
         assert await logs.ready()
+
+
+async def test_log_readiness_refuses_a_server_in_recovery(tmp_path):
+    async with disposable_databases(1) as (database,):
+        await migrations.migrate(database)
+        logs = MiddlewareLogRepository(database, tmp_path)
+        # A real standby also reports transaction_read_only, so it cannot show this condition on its own.
+        # A function of the same name, searched ahead of pg_catalog, answers for recovery alone.
+        async with database.transaction() as connection:
+            await connection.exec_driver_sql("CREATE SCHEMA standby")
+            await connection.exec_driver_sql(
+                "CREATE FUNCTION standby.pg_is_in_recovery() RETURNS boolean LANGUAGE sql AS 'SELECT true'"
+            )
+            assert await logs.ready()
+            await connection.exec_driver_sql("SET LOCAL search_path = standby, pg_catalog")
+            assert not await logs.ready()
+        assert await logs.ready()
