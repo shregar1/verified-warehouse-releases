@@ -30,6 +30,8 @@ async def test_concurrent_uploads_commit_one_document():
         refresh_secret=secrets.token_urlsafe(48),
         database_url=URL,
         bucket="test",
+        warehouse_database="/var/lib/warehouse/warehouse.duckdb",
+        warehouse_memory_limit="8GB",
     )
     storage = Storage()
     app = create_app(settings, storage=storage)

@@ -15,6 +15,8 @@ class Context(IConstant):
     IP_ADDRESS: Final[str] = "ip_address"
     USER_AGENT: Final[str] = "user_agent"
     CLAIMS: Final[str] = "claims"
+    # The claim that lists the squads a person belongs to.
+    SQUADS: Final[str] = "squads"
 
     @property
     def entity(self) -> str:

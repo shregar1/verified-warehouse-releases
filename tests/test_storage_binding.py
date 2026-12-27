@@ -101,6 +101,8 @@ async def test_wrong_bucket_rejects_http_upload_even_without_readiness_probe(mon
             database_url=URL,
             jwt_secret="a" * 48,
             refresh_secret="b" * 48,
+            warehouse_database="/var/lib/warehouse/warehouse.duckdb",
+            warehouse_memory_limit="8GB",
         )
     )
     store = app.state.storage

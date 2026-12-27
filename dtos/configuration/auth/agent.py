@@ -3,7 +3,7 @@ from typing import Annotated, Self
 from pydantic import ConfigDict, StringConstraints, model_validator
 
 from constants.api.tag import APITag
-from constants.layer.agent import Agent
+from constants.layer.agent import IN_PROCESS_AGENTS, Agent
 from constants.layer.configuration import Configuration
 from dtos.configuration.auth.abstraction import IAuthConfigurationDTO
 from dtos.middleware.access import AccessDTO
@@ -47,6 +47,15 @@ class AgentConfigurationDTO(IAuthConfigurationDTO):
     agents: dict[Annotated[str, one_of(Agent)], AgentCredentialDTO] = DictField.output(
         default_factory=dict, description="The agents by name. One that is not listed cannot call anything."
     )
+
+    @model_validator(mode="after")
+    def _only_external_agents(self) -> Self:
+        in_process = sorted(IN_PROCESS_AGENTS.intersection(self.agents))
+        if in_process:
+            raise ValueError(
+                f"These agents run only inside the coordinator and cannot have a key: {', '.join(in_process)}"
+            )
+        return self
 
     @model_validator(mode="after")
     def _keys_are_different(self) -> Self:

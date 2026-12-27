@@ -55,6 +55,8 @@ async def test_staging_rehearsal_with_mounted_api(monkeypatch):
         metrics_token=secrets.token_urlsafe(48),
         bucket="test",
         document_read=True,
+        warehouse_database="/var/lib/warehouse/warehouse.duckdb",
+        warehouse_memory_limit="8GB",
     )
     monkeypatch.setenv("WAREHOUSE_STAGE", "staging")
     monkeypatch.setenv("WAREHOUSE_INGRESS_URL", "https://local.test/warehouse")

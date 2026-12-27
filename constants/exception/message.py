@@ -29,6 +29,23 @@ class ExceptionMessage(IConstant):
     CONSTRAINT_VIOLATION: Final[str] = "Database constraint violation"
     STILL_IN_USE: Final[str] = "Other records still use this one. Delete them first"
     CONCURRENCY_CONFLICT: Final[str] = "Resource modified by another request"
+    # The warehouse.
+    CONTRACT_FAILED: Final[str] = "A data product failed its contract"
+    BUILD_FAILED: Final[str] = "The data products could not be planned or built"
+    PUBLICATION_REFUSED: Final[str] = "The release was refused"
+    STALE_BASE: Final[str] = "The active release changed while this release was built"
+    FENCED: Final[str] = "This coordinator no longer owns the warehouse"
+    SQUAD_FORBIDDEN: Final[str] = "Your squad does not own these products"
+    FORCE_FORBIDDEN: Final[str] = "A forced rebuild needs an administrator who is not acting through an agent"
+    PRODUCT_NOT_FOUND: Final[str] = "Product not found"
+    RELEASE_NOT_RETAINED: Final[str] = "Release is not retained"
+    RUN_NOT_FOUND: Final[str] = "Run not found"
+    RUN_IN_PROGRESS: Final[str] = "Another run is in progress"
+    IDEMPOTENCY_MISMATCH: Final[str] = "This request identifier was used for a different request"
+    NO_RELEASE: Final[str] = "No release has been published yet"
+    WAREHOUSE_BUSY: Final[str] = "The warehouse is busy. Try again later."
+    WAREHOUSE_UNAVAILABLE: Final[str] = "The warehouse is not available"
+    STARTUP_FAILED: Final[str] = "The warehouse could not start"
 
     @property
     def entity(self) -> str:

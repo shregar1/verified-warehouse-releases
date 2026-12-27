@@ -1,5 +1,8 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -7,6 +10,7 @@ from uuid import uuid4
 import brotli
 import httpx
 import pytest
+from dotenv import dotenv_values
 from fastapi import Request
 from starlette.responses import PlainTextResponse, StreamingResponse
 
@@ -388,3 +392,241 @@ async def test_unhandled_failure_preserves_correlation_and_redacts_logs(tmp_path
     assert urn in combined and "RuntimeError" in combined and "status=500" in combined
     assert "private details" not in combined + result.text
     assert "sensitive-value" not in combined + result.text
+
+
+# The variables of Settings.from_env that do not start with WAREHOUSE_.
+UNPREFIXED = (
+    "BLACKLIST_MAX_STALE_SECONDS",
+    "CLAMD_SOCKET",
+    "DATABASE_URL",
+    "DOCUMENT_SCAN_POLICY",
+    "JWT_PREVIOUS_REFRESH_SECRET",
+    "JWT_PREVIOUS_SECRET",
+    "JWT_REFRESH_SECRET",
+    "JWT_SECRET",
+    "LOCAL_DOCUMENT_DIR",
+    "MAX_CONCURRENT_UPLOADS",
+    "METRICS_TOKEN",
+    "MONGO_URL",
+    "PROJECT_NAME",
+    "RATE_LIMIT_REDIS_URL",
+    "REDIS_URL",
+    "STORAGE_BUCKET",
+)
+
+
+@pytest.fixture
+def environment(monkeypatch):
+    """The process environment without any setting, for tests of Settings.from_env."""
+    for name in [*UNPREFIXED, *(key for key in os.environ if key.startswith("WAREHOUSE_"))]:
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
+
+
+def test_warehouse_settings_defaults(environment):
+    settings = Settings.from_env()
+    local = Path(".local/documents")
+    assert settings.warehouse_database == str(local / "warehouse.duckdb")
+    assert settings.warehouse_backup_directory == local / "backups"
+    assert (settings.warehouse_allow_motherduck, settings.warehouse_force_takeover) == (False, False)
+    assert (settings.warehouse_source, settings.warehouse_scale) == ("FIXTURE", 0.01)
+    assert (settings.warehouse_threads, settings.warehouse_memory_limit) == (2, "")
+    assert settings.warehouse_build_timeout_seconds == 900
+    assert settings.warehouse_run_timeout_seconds == 3600
+    assert settings.warehouse_prune_interval_seconds == 3600
+    assert settings.warehouse_backup_interval_seconds == 86400
+    assert settings.warehouse_integrity_interval_seconds == 21600
+    assert (settings.warehouse_backup_keep, settings.warehouse_audit_retention_days) == (3, 400)
+
+
+class Recorded(dict):
+    """A process environment that records which names are read from it."""
+
+    def __init__(self, values):
+        super().__init__(values)
+        self.names = set()
+
+    def get(self, name, default=None):
+        self.names.add(name)
+        return super().get(name, default)
+
+
+def test_env_example_lists_every_warehouse_setting_and_gives_the_defaults(environment):
+    root = Path(__file__).resolve().parents[1]
+    example = root / ".env.example"
+    if not example.exists() and not (root / "configurations").is_dir():
+        pytest.skip("Not a source checkout: the installed-wheel run in CI copies no .env.example")
+    assert example.is_file()
+    listed = dotenv_values(example)
+    defaults = Settings.from_env()
+
+    process = Recorded(listed)
+    environment.setattr(os, "environ", process)
+    settings = Settings.from_env()
+    read = {name for name in process.names if name.startswith("WAREHOUSE_")}
+    assert "WAREHOUSE_DATABASE" in read
+    assert read <= listed.keys()
+    # A signing key that is not set is random.
+    keys = {"jwt_secret": "-", "refresh_secret": "-"}
+    assert replace(settings, **keys) == replace(defaults, **keys)
+
+
+def test_every_warehouse_setting_is_read_from_its_variable(environment, tmp_path):
+    values = {
+        "WAREHOUSE_DATABASE": str(tmp_path / "data" / "w.duckdb"),
+        "WAREHOUSE_ALLOW_MOTHERDUCK": "1",
+        "WAREHOUSE_FORCE_TAKEOVER": "TRUE",
+        "WAREHOUSE_SOURCE": "TPCH",
+        "WAREHOUSE_SCALE": "0.5",
+        "WAREHOUSE_THREADS": "7",
+        "WAREHOUSE_MEMORY_LIMIT": "512 MiB",
+        "WAREHOUSE_BUILD_TIMEOUT_SECONDS": "11",
+        "WAREHOUSE_RUN_TIMEOUT_SECONDS": "12",
+        "WAREHOUSE_PRUNE_INTERVAL_SECONDS": "13",
+        "WAREHOUSE_BACKUP_INTERVAL_SECONDS": "14",
+        "WAREHOUSE_INTEGRITY_INTERVAL_SECONDS": "15",
+        "WAREHOUSE_BACKUP_DIR": str(tmp_path / "copies"),
+        "WAREHOUSE_BACKUP_KEEP": "16",
+        "WAREHOUSE_AUDIT_RETENTION_DAYS": "17",
+    }
+    for name, value in values.items():
+        environment.setenv(name, value)
+    settings = Settings.from_env()
+    assert settings.warehouse_database == values["WAREHOUSE_DATABASE"]
+    assert (settings.warehouse_allow_motherduck, settings.warehouse_force_takeover) == (True, True)
+    assert (settings.warehouse_source, settings.warehouse_scale) == ("TPCH", 0.5)
+    assert (settings.warehouse_threads, settings.warehouse_memory_limit) == (7, "512 MiB")
+    assert settings.warehouse_build_timeout_seconds == 11
+    assert settings.warehouse_run_timeout_seconds == 12
+    assert settings.warehouse_prune_interval_seconds == 13
+    assert settings.warehouse_backup_interval_seconds == 14
+    assert settings.warehouse_integrity_interval_seconds == 15
+    assert settings.warehouse_backup_directory == tmp_path / "copies"
+    assert (settings.warehouse_backup_keep, settings.warehouse_audit_retention_days) == (16, 17)
+    assert not list(tmp_path.iterdir()), "Reading the settings creates nothing"
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        ("WAREHOUSE_DATABASE", ":memory:", "file path or md:"),
+        ("WAREHOUSE_DATABASE", "motherduck:analytics", "file path or md:"),
+        ("WAREHOUSE_DATABASE", "MD:analytics", "file path or md:"),
+        ("WAREHOUSE_DATABASE", " md:analytics", "file path or md:"),
+        ("WAREHOUSE_DATABASE", "   ", "file path or md:"),
+        ("WAREHOUSE_DATABASE", "md:", "md:<name>"),
+        ("WAREHOUSE_DATABASE", "md:analytics?motherduck_token=secret", "md:<name>"),
+        ("WAREHOUSE_DATABASE", "md:analytics", "WAREHOUSE_ALLOW_MOTHERDUCK"),
+        ("WAREHOUSE_ALLOW_MOTHERDUCK", "yes", "true or false"),
+        ("WAREHOUSE_FORCE_TAKEOVER", "on", "true or false"),
+        ("WAREHOUSE_SOURCE", "fixture", "FIXTURE or TPCH"),
+        ("WAREHOUSE_SCALE", "0", "finite and positive"),
+        ("WAREHOUSE_SCALE", "-1", "finite and positive"),
+        ("WAREHOUSE_SCALE", "nan", "finite and positive"),
+        ("WAREHOUSE_SCALE", "inf", "finite and positive"),
+        ("WAREHOUSE_SCALE", "large", "WAREHOUSE_SCALE must be a number"),
+        ("WAREHOUSE_THREADS", "0", "from 1 to 64"),
+        ("WAREHOUSE_THREADS", "65", "from 1 to 64"),
+        ("WAREHOUSE_THREADS", "2.5", "WAREHOUSE_THREADS must be a whole number"),
+        ("WAREHOUSE_MEMORY_LIMIT", "8", "size such as"),
+        ("WAREHOUSE_MEMORY_LIMIT", "80%", "size such as"),
+        ("WAREHOUSE_MEMORY_LIMIT", "-1", "size such as"),
+        ("WAREHOUSE_MEMORY_LIMIT", "0GB", "size such as"),
+        ("WAREHOUSE_MEMORY_LIMIT", "unlimited", "size such as"),
+        ("WAREHOUSE_BUILD_TIMEOUT_SECONDS", "0", "at least 1"),
+        ("WAREHOUSE_RUN_TIMEOUT_SECONDS", "899", "below the build timeout"),
+        ("WAREHOUSE_PRUNE_INTERVAL_SECONDS", "-1", "cannot be negative"),
+        ("WAREHOUSE_BACKUP_INTERVAL_SECONDS", "-1", "cannot be negative"),
+        ("WAREHOUSE_INTEGRITY_INTERVAL_SECONDS", "-1", "cannot be negative"),
+        ("WAREHOUSE_BACKUP_KEEP", "0", "from 1 to 30"),
+        ("WAREHOUSE_BACKUP_KEEP", "31", "from 1 to 30"),
+        ("WAREHOUSE_AUDIT_RETENTION_DAYS", "0", "at least 1"),
+    ],
+)
+def test_invalid_warehouse_settings_are_refused(environment, name, value, message):
+    environment.setenv(name, value)
+    with pytest.raises(ValueError, match=message):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"WAREHOUSE_THREADS": "1", "WAREHOUSE_BACKUP_KEEP": "1"},
+        {"WAREHOUSE_THREADS": "64", "WAREHOUSE_BACKUP_KEEP": "30"},
+        {"WAREHOUSE_BUILD_TIMEOUT_SECONDS": "1", "WAREHOUSE_RUN_TIMEOUT_SECONDS": "1"},
+        {
+            "WAREHOUSE_PRUNE_INTERVAL_SECONDS": "0",
+            "WAREHOUSE_BACKUP_INTERVAL_SECONDS": "0",
+            "WAREHOUSE_INTEGRITY_INTERVAL_SECONDS": "0",
+        },
+        {"WAREHOUSE_MEMORY_LIMIT": "8gb"},
+        {"WAREHOUSE_ALLOW_MOTHERDUCK": "0", "WAREHOUSE_FORCE_TAKEOVER": "0"},
+    ],
+)
+def test_limits_of_the_warehouse_settings_are_allowed(environment, values):
+    for name, value in values.items():
+        environment.setenv(name, value)
+    settings = Settings.from_env()
+    assert settings.warehouse_memory_limit == values.get("WAREHOUSE_MEMORY_LIMIT", "")
+    assert (settings.warehouse_allow_motherduck, settings.warehouse_force_takeover) == (False, False)
+
+
+def test_motherduck_database_has_no_local_backups(environment):
+    environment.setenv("WAREHOUSE_DATABASE", "md:analytics")
+    environment.setenv("WAREHOUSE_ALLOW_MOTHERDUCK", "true")
+    with pytest.raises(ValueError, match="WAREHOUSE_BACKUP_INTERVAL_SECONDS must be 0"):
+        Settings.from_env()
+    environment.setenv("WAREHOUSE_BACKUP_INTERVAL_SECONDS", "0")
+    settings = Settings.from_env()
+    assert settings.warehouse_database == "md:analytics"
+    assert settings.warehouse_backup_directory is None
+
+
+def test_the_database_and_its_backups_are_kept_in_the_local_directory(tmp_path):
+    settings = Settings(local_directory=tmp_path)
+    assert settings.warehouse_database == str(tmp_path / "warehouse.duckdb")
+    assert settings.warehouse_backup_directory == tmp_path / "backups"
+
+
+def test_database_path_is_kept_as_text(tmp_path):
+    settings = Settings(warehouse_database=tmp_path / "w.duckdb")
+    assert settings.warehouse_database == str(tmp_path / "w.duckdb")
+    assert settings.warehouse_backup_directory == tmp_path / "backups"
+    for value in (None, 1, b"w.duckdb"):
+        with pytest.raises(TypeError):
+            Settings(warehouse_database=value)
+
+
+def test_production_needs_an_explicit_warehouse_location_and_memory_limit(tmp_path):
+    base = {
+        "environment": "production",
+        "database_url": "postgresql://localhost/test",
+        "bucket": "private",
+        "jwt_secret": "j" * 48,
+        "refresh_secret": "r" * 48,
+    }
+    database = tmp_path / "w.duckdb"
+    for changes, message in [
+        ({"warehouse_database": database}, "WAREHOUSE_MEMORY_LIMIT"),
+        ({"warehouse_memory_limit": "8GB"}, "absolute WAREHOUSE_DATABASE"),
+        ({"warehouse_database": "w.duckdb", "warehouse_memory_limit": "8GB"}, "absolute WAREHOUSE_DATABASE"),
+        (
+            {
+                "warehouse_database": database,
+                "warehouse_memory_limit": "8GB",
+                "warehouse_backup_directory": Path("backups"),
+            },
+            "absolute WAREHOUSE_BACKUP_DIR",
+        ),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            Settings(**base, **changes)
+    Settings(**base, warehouse_database=database, warehouse_memory_limit="8GB")
+    Settings(
+        **base,
+        warehouse_database="md:analytics",
+        warehouse_allow_motherduck=True,
+        warehouse_backup_interval_seconds=0,
+        warehouse_memory_limit="8GB",
+    )

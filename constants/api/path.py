@@ -23,6 +23,65 @@ class APIPath(IAPIConstant):
         action=APIAction.UPLOAD,
     )
 
+    # "/api/v1/admin/maintenance/create"
+    ADMIN_MAINTENANCE_CREATE: Final[APIPathDTO] = APIPathDTO(
+        base_url=APIBaseURL.API,
+        version=APIVersion.V1,
+        user=APIUser.ADMIN,
+        resource=APIResource.MAINTENANCE,
+        action=APIAction.CREATE,
+    )
+
+    # product
+    # "/api/v1/product/list"
+    PRODUCT_LIST: Final[APIPathDTO] = APIPathDTO(
+        base_url=APIBaseURL.API,
+        version=APIVersion.V1,
+        resource=APIResource.PRODUCT,
+        action=APIAction.LIST,
+    )
+    # "/api/v1/product/{name}/fetch"
+    PRODUCT_FETCH: Final[APIPathDTO] = APIPathDTO(
+        base_url=APIBaseURL.API,
+        version=APIVersion.V1,
+        resource=APIResource.PRODUCT,
+        parts=("{name}",),
+        action=APIAction.FETCH,
+    )
+
+    # release
+    # "/api/v1/release/fetch"
+    RELEASE_FETCH: Final[APIPathDTO] = APIPathDTO(
+        base_url=APIBaseURL.API,
+        version=APIVersion.V1,
+        resource=APIResource.RELEASE,
+        action=APIAction.FETCH,
+    )
+
+    # run
+    # "/api/v1/run/create"
+    RUN_CREATE: Final[APIPathDTO] = APIPathDTO(
+        base_url=APIBaseURL.API,
+        version=APIVersion.V1,
+        resource=APIResource.RUN,
+        action=APIAction.CREATE,
+    )
+    # "/api/v1/run/{urn}/fetch"
+    RUN_FETCH: Final[APIPathDTO] = APIPathDTO(
+        base_url=APIBaseURL.API,
+        version=APIVersion.V1,
+        resource=APIResource.RUN,
+        parts=("{urn}",),
+        action=APIAction.FETCH,
+    )
+    # "/api/v1/run/list"
+    RUN_LIST: Final[APIPathDTO] = APIPathDTO(
+        base_url=APIBaseURL.API,
+        version=APIVersion.V1,
+        resource=APIResource.RUN,
+        action=APIAction.LIST,
+    )
+
     @property
     def entity(self) -> str:
         return "APIPath"

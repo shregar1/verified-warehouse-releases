@@ -1,4 +1,8 @@
+import os
+import subprocess
+import sys
 from hashlib import sha256
+from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
@@ -88,6 +92,8 @@ def test_production_preflight_requires_explicit_settings(monkeypatch):
         "STORAGE_PUBLIC_BASE_URL": "",
         "R2_PUBLIC_BASE_URL": "",
         "CLAMD_SOCKET": "",
+        "WAREHOUSE_DATABASE": "/var/lib/warehouse/warehouse.duckdb",
+        "WAREHOUSE_MEMORY_LIMIT": "8GB",
     }.items():
         monkeypatch.setenv(key, value)
     with pytest.raises(ValueError, match="CLAMD_SOCKET"):
@@ -299,3 +305,48 @@ async def test_running_checks_loopback_and_prefixed_ingress_without_proxy_or_red
     monkeypatch.setattr(verify_release.httpx, "AsyncClient", local_client)
     await verify_release.running(settings)
     assert requests == ["http://127.0.0.1:8000/ready", "https://ingress.example.test/api/ready"]
+
+
+# Runs one entry module as a program, with no server, then reports which .env files it loaded.
+PROBE = """
+import os, runpy, sys
+import uvicorn
+
+uvicorn.run = uvicorn.Server.run = lambda *args, **kwargs: None
+sys.argv = sys.argv[1:]
+try:
+    runpy.run_path(sys.argv[0], run_name="__main__")
+except (Exception, SystemExit):
+    pass  # Each one stops for want of a database, which this test does not give it.
+print("loaded:", os.environ.get("FROM_PARENT", "-"), os.environ.get("FROM_CURRENT", "-"))
+"""
+
+
+@pytest.mark.parametrize("current", [True, False], ids=["own-env-file", "no-env-file"])
+@pytest.mark.parametrize(
+    "entry", ["main", "migrations.__main__", "scripts.prune_logs", "scripts.provision_blacklist"]
+)
+def test_entry_points_never_load_a_parent_directory_env_file(tmp_path, entry, current):
+    root = Path(__file__).resolve().parents[1]
+    # A copy, so that a search starting beside the file would find the planted parent file. It is copied
+    # from the importable module: CI also runs the tests against the installed wheel, with no sources
+    # beside them.
+    program = tmp_path / "project" / "entry.py"
+    working = program.parent / "work"
+    working.mkdir(parents=True)
+    program.write_text(Path(find_spec(entry).origin).read_text())
+    (program.parent / "probe.py").write_text(PROBE)
+    (tmp_path / ".env").write_text("FROM_PARENT=parent\n")
+    if current:
+        (working / ".env").write_text("FROM_CURRENT=current\n")
+
+    result = subprocess.run(
+        [sys.executable, str(program.parent / "probe.py"), str(program)],
+        cwd=working,
+        env={"HOME": str(tmp_path), "PATH": os.defpath, "PYTHONPATH": str(root)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    assert result.stdout.splitlines()[-1] == f"loaded: - {'current' if current else '-'}"

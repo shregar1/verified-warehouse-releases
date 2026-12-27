@@ -104,7 +104,7 @@ jobs:
       - name: Run the full suite against the installed wheel outside the source tree
         run: |
           mkdir "$RUNNER_TEMP/wheel-tests"
-          cp -R tests deploy pyproject.toml "$RUNNER_TEMP/wheel-tests/"
+          cp -R tests deploy pyproject.toml .env.example "$RUNNER_TEMP/wheel-tests/"
           (cd "$RUNNER_TEMP/wheel-tests" && "$GITHUB_WORKSPACE/.venv/bin/python" -I -m pytest -q -rs)
           .venv/bin/python -I scripts/smoke_wheel.py
           .venv/bin/python -I -m scripts.simulation --strict
