@@ -5,7 +5,6 @@ from pathlib import Path
 import uvicorn
 from dotenv import load_dotenv
 
-from constants.api.definition.metadata import DOCUMENT_READ_ENV
 from constants.mcp import MCPSetting
 from dtos.mcp.setting import MCPSettingDTO
 from mcp_server.backend import ExternalLoginBackend
@@ -32,14 +31,7 @@ def from_environment() -> MCPServer:
         raise ValueError("MCP_LOGIN_PATH must be a path on the backend")
     if login and login.startswith("/"):
         raise ValueError("MCP_LOGIN_URL must include its origin")
-    document_read = env.get(DOCUMENT_READ_ENV, "false").lower()
-    if document_read not in ("true", "false"):
-        raise ValueError(f"{DOCUMENT_READ_ENV} must be true or false")
-    return MCPServer(
-        setting,
-        ExternalLoginBackend(setting, login or path),
-        document_read=document_read == "true",
-    )
+    return MCPServer(setting, ExternalLoginBackend(setting, login or path))
 
 
 def main() -> None:

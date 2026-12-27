@@ -6,11 +6,13 @@ from sqlalchemy import text
 
 from migrations import migrate
 from scripts.prune_logs import prune
-from tests.test_backup import disposable_databases
+from tests.conftest import disposable_databases
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("table", "days"), [("document", 30), ("transaction_log", 0)])
+@pytest.mark.parametrize(
+    ("table", "days"), [("release", 30), ("warehouse_migrations", 30), ("transaction_log", 0)]
+)
 async def test_prune_rejects_other_tables_and_empty_retention(table, days):
     with pytest.raises(ValueError, match="at least one day"):
         await prune(None, table, days)
@@ -34,7 +36,7 @@ async def test_prune_removes_only_expired_rows_in_batches():
             text("""
             INSERT INTO public.staff_access_log
                 (transaction_urn, created_at, api_name, data_kind, record_urn, user_urn, ip_address)
-            VALUES (:id, now() - interval '400 days', 'read', 'DOCUMENT_METADATA', :id, 'admin', '192.0.2.1')
+            VALUES (:id, now() - interval '400 days', 'read', 'PRIVATE_RECORD', :id, 'admin', '192.0.2.1')
         """).bindparams(id=uuid4())
         )
         assert await prune(database, "transaction_log", 90, batch=2) == 3

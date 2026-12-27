@@ -4,7 +4,6 @@ from constants.layer.abstraction import ILayerConstant
 
 
 class Agent(ILayerConstant):
-    DOCUMENT_READER: Final[str] = "DOCUMENT_READER"
     # The warehouse agents. One builder for each squad.
     SHARED_MODELS_BUILDER: Final[str] = "SHARED_MODELS_BUILDER"
     SALES_BUILDER: Final[str] = "SALES_BUILDER"

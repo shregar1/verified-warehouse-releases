@@ -14,15 +14,20 @@ from dotenv import dotenv_values
 from fastapi import Request
 from starlette.responses import PlainTextResponse, StreamingResponse
 
+from abstractions.configuration import ConfigurationLayer
 from application import create_app
 from configurations.runtime import Settings
+from configurations.store import config_store
 from constants.api.agent_access import APIAgentAccess
 from constants.api.definition import APIDefinition
+from constants.api.path import APIPath
+from constants.api.size import APISize
+from dtos.middleware.api import APIDTO
 from dtos.middleware.rate_limit import RateLimitDTO
 from middlewares.auth.jwt import JWTAuthenticationMiddleware
+from middlewares.request.payload_size import PayloadSizeMiddleware
 from models.blacklist import Blacklist
 from repositories.blacklist import BlacklistRepository
-from utilities.document.scanner import DocumentScanner, ScanUnavailable
 from utilities.security.blacklist import BlacklistUtility
 
 
@@ -30,6 +35,16 @@ def test_invalid_proxy_configuration_fails_before_accepting_traffic(monkeypatch)
     monkeypatch.setenv("TRUSTED_PROXY_CIDRS", "invalid")
     with pytest.raises(ValueError, match="invalid"):
         create_app(Settings())
+
+
+def test_unreadable_agent_configuration_fails_before_accepting_traffic(monkeypatch, tmp_path):
+    # Starlette builds the middleware stack on the first call, which is uvicorn's lifespan call. A read
+    # left until then passes for an application without a lifespan, and the server starts anyway.
+    monkeypatch.setattr(ConfigurationLayer, "_instances", {})
+    unreadable = RuntimeError("The config collection could not be read: ServerSelectionTimeoutError")
+    monkeypatch.setattr(config_store, "read", Mock(side_effect=unreadable))
+    with pytest.raises(RuntimeError, match="config collection"):
+        create_app(Settings(local_directory=tmp_path), open_warehouse=False)
 
 
 def credentials(app, tenant="tenant-a"):
@@ -158,38 +173,9 @@ def test_short_blacklist_lifetime_leaves_time_for_snapshot_read(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stall", ["drain", "read", "close"])
-async def test_scanner_deadline_includes_transport_close_and_recovers(tmp_path, monkeypatch, stall):
-    blocked = asyncio.Event()
-    scanner = DocumentScanner(tmp_path / "socket", timeout=0.02)
-    writer = Mock(
-        drain=AsyncMock(side_effect=blocked.wait if stall == "drain" else None),
-        wait_closed=AsyncMock(side_effect=blocked.wait),
-    )
-    reader = AsyncMock()
-    reader.readuntil.return_value = b"stream: OK\0"
-    if stall == "read":
-
-        async def stalled_read(*_):
-            await blocked.wait()
-
-        reader.readuntil.side_effect = stalled_read
-    recovered = Mock(drain=AsyncMock(), wait_closed=AsyncMock())
-    healthy = AsyncMock()
-    healthy.readuntil.return_value = b"stream: OK\0"
-    monkeypatch.setattr(
-        asyncio, "open_unix_connection", AsyncMock(side_effect=[(reader, writer), (healthy, recovered)])
-    )
-    with pytest.raises(ScanUnavailable):
-        await asyncio.wait_for(scanner.scan(b"test"), 1)
-    writer.transport.abort.assert_called_once_with()
-    await scanner.scan(b"test")
-    recovered.wait_closed.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 async def test_login_is_public_for_configured_path_and_method_only():
-    protected = APIDefinition.DOCUMENT_UPLOAD
+    # A POST with a value in its path, which no operation served yet has.
+    protected = APIDefinition.RELEASE_FETCH.model_copy(update={"method": "POST", "path": APIPath.RUN_FETCH})
     login = protected.model_copy(update={"agent_access": APIAgentAccess.LOGIN})
     path = login.url.format(urn=uuid4())
     for apis, expected in [([], 401), ([protected], 401), ([login], 200), ([login, protected], 401)]:
@@ -202,67 +188,22 @@ async def test_login_is_public_for_configured_path_and_method_only():
 
 
 @pytest.mark.asyncio
-async def test_mounted_upload_concurrency_rejects_before_body_read_and_releases(tmp_path, monkeypatch):
-    # Mounted upload rules override the generic file limit.
-    monkeypatch.setenv("PAYLOAD_MAX_FILE_BYTES", "1")
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def pause_upload(*args, **kwargs):
-        entered.set()
-        await release.wait()
-
-    async def unread_body():
-        pytest.fail("A rejected upload must not read the multipart body")
-        yield b""
-
-    storage = AsyncMock()
-    storage.upload_bytes.side_effect = pause_upload
-    app = create_app(Settings(local_directory=tmp_path, max_concurrent_uploads=1), storage=storage)
-    headers = credentials(app)
-    files = {"file": ("receipt.txt", b"abc", "text/plain")}
-    path = APIDefinition.DOCUMENT_UPLOAD.url
-    async with running(app, "/mounted") as client:
-
-        async def forbidden():
-            token = app.state.jwt.create_access_token("user", user_type_code="USER")
-            response = await client.post(
-                path.format(urn=uuid4()),
-                content=unread_body(),
-                headers={
-                    "authorization": f"Bearer {token}",
-                    "content-type": "multipart/form-data; boundary=test",
-                },
-            )
-            assert response.status_code == 403
-            assert response.json()["responseKey"] == "FORBIDDEN"
-
-        await forbidden()
-        first = asyncio.create_task(client.post(path.format(urn=uuid4()), files=files, headers=headers))
-        try:
-            await asyncio.wait_for(entered.wait(), timeout=2)
-            await forbidden()
-            result = await client.post(
-                path.format(urn=uuid4()),
-                content=unread_body(),
-                headers={**headers, "content-type": "multipart/form-data; boundary=test"},
-            )
-            assert result.status_code == 503
-            assert result.headers["retry-after"] == "1"
-            assert (await client.get("/health")).status_code == 200
-        finally:
-            release.set()
-            response = await first
-        assert response.status_code == 201
-        assert (await client.post(path.format(urn=uuid4()), files=files, headers=headers)).status_code == 201
+async def test_mounted_size_rules_override_the_environment_limit(monkeypatch):
+    monkeypatch.setenv("PAYLOAD_MAX_BODY_BYTES", "1")
+    rule = APIDTO.model_construct(method="POST", path=APIPath.RUN_CREATE, size=APISize.RUN_CREATE)
+    middleware = PayloadSizeMiddleware(PlainTextResponse("ok"), rules=[rule])
+    transport = httpx.ASGITransport(app=middleware, root_path="/mounted")
+    async with httpx.AsyncClient(transport=transport, base_url="http://test/mounted/") as client:
+        assert (await client.post(APIPath.RUN_CREATE.url, content=b"ok")).status_code == 200
+        # Any other request keeps the limit of the environment.
+        assert (await client.post("/other", content=b"ok")).status_code == 413
 
 
 @pytest.mark.asyncio
-async def test_dependency_failures_affect_readiness_only(tmp_path):
-    storage = AsyncMock()
-    storage.ready.side_effect = [False, True, True]
-    records = AsyncMock()
-    records.ready.side_effect = [ConnectionError("offline"), True]
-    app = create_app(Settings(local_directory=tmp_path), storage=storage, records=records)
+async def test_dependency_failures_affect_readiness_only(tmp_path, monkeypatch):
+    app = create_app(Settings(local_directory=tmp_path))
+    logs = AsyncMock(side_effect=[False, ConnectionError("offline"), True])
+    monkeypatch.setattr(app.state.logs, "ready", logs)
     async with running(app) as client:
         for _ in range(2):
             response = await client.get("/ready")
@@ -276,18 +217,16 @@ async def test_dependency_failures_affect_readiness_only(tmp_path):
 async def test_shutdown_closes_remaining_clients_when_one_disconnect_fails(tmp_path, monkeypatch):
     settings = Settings(
         local_directory=tmp_path,
-        bucket="documents",
         database_url="postgresql://unused",
         mongo_url="mongodb://unused",
         rate_limit_url="redis://unused",
     )
     mongo = AsyncMock()
     mongo.disconnect.side_effect = RuntimeError("disconnect failed")
-    postgres, storage, rate = AsyncMock(), AsyncMock(), AsyncMock()
+    postgres, rate = AsyncMock(), AsyncMock()
     monkeypatch.setattr("application.MongoDatabaseUtility", Mock(return_value=mongo))
     monkeypatch.setattr("application.BlacklistRepository.list", AsyncMock(return_value=[]))
     monkeypatch.setattr("application.PostgresDatabaseUtility", Mock(return_value=postgres))
-    monkeypatch.setattr("application.S3StorageUtility", Mock(return_value=storage))
     monkeypatch.setattr("application.Redis.from_url", Mock(return_value=rate))
     app = create_app(settings)
     with pytest.raises(RuntimeError, match="disconnect failed"):
@@ -295,7 +234,6 @@ async def test_shutdown_closes_remaining_clients_when_one_disconnect_fails(tmp_p
             assert app.state.blacklist.ready
     mongo.disconnect.assert_awaited_once()
     postgres.disconnect.assert_awaited_once()
-    storage.close.assert_awaited_once()
     rate.aclose.assert_awaited_once()
 
 
@@ -397,21 +335,16 @@ async def test_unhandled_failure_preserves_correlation_and_redacts_logs(tmp_path
 # The variables of Settings.from_env that do not start with WAREHOUSE_.
 UNPREFIXED = (
     "BLACKLIST_MAX_STALE_SECONDS",
-    "CLAMD_SOCKET",
     "DATABASE_URL",
-    "DOCUMENT_SCAN_POLICY",
     "JWT_PREVIOUS_REFRESH_SECRET",
     "JWT_PREVIOUS_SECRET",
     "JWT_REFRESH_SECRET",
     "JWT_SECRET",
-    "LOCAL_DOCUMENT_DIR",
-    "MAX_CONCURRENT_UPLOADS",
     "METRICS_TOKEN",
     "MONGO_URL",
     "PROJECT_NAME",
     "RATE_LIMIT_REDIS_URL",
     "REDIS_URL",
-    "STORAGE_BUCKET",
 )
 
 
@@ -425,7 +358,8 @@ def environment(monkeypatch):
 
 def test_warehouse_settings_defaults(environment):
     settings = Settings.from_env()
-    local = Path(".local/documents")
+    local = Path(".local/warehouse")
+    assert settings.local_directory == local
     assert settings.warehouse_database == str(local / "warehouse.duckdb")
     assert settings.warehouse_backup_directory == local / "backups"
     assert (settings.warehouse_allow_motherduck, settings.warehouse_force_takeover) == (False, False)
@@ -473,6 +407,7 @@ def test_env_example_lists_every_warehouse_setting_and_gives_the_defaults(enviro
 
 def test_every_warehouse_setting_is_read_from_its_variable(environment, tmp_path):
     values = {
+        "WAREHOUSE_LOCAL_DIR": str(tmp_path / "local"),
         "WAREHOUSE_DATABASE": str(tmp_path / "data" / "w.duckdb"),
         "WAREHOUSE_ALLOW_MOTHERDUCK": "1",
         "WAREHOUSE_FORCE_TAKEOVER": "TRUE",
@@ -492,6 +427,7 @@ def test_every_warehouse_setting_is_read_from_its_variable(environment, tmp_path
     for name, value in values.items():
         environment.setenv(name, value)
     settings = Settings.from_env()
+    assert settings.local_directory == tmp_path / "local"
     assert settings.warehouse_database == values["WAREHOUSE_DATABASE"]
     assert (settings.warehouse_allow_motherduck, settings.warehouse_force_takeover) == (True, True)
     assert (settings.warehouse_source, settings.warehouse_scale) == ("TPCH", 0.5)
@@ -601,8 +537,6 @@ def test_database_path_is_kept_as_text(tmp_path):
 def test_production_needs_an_explicit_warehouse_location_and_memory_limit(tmp_path):
     base = {
         "environment": "production",
-        "database_url": "postgresql://localhost/test",
-        "bucket": "private",
         "jwt_secret": "j" * 48,
         "refresh_secret": "r" * 48,
     }
@@ -622,6 +556,7 @@ def test_production_needs_an_explicit_warehouse_location_and_memory_limit(tmp_pa
     ]:
         with pytest.raises(ValueError, match=message):
             Settings(**base, **changes)
+    base["local_directory"] = tmp_path
     Settings(**base, warehouse_database=database, warehouse_memory_limit="8GB")
     Settings(
         **base,
@@ -630,3 +565,22 @@ def test_production_needs_an_explicit_warehouse_location_and_memory_limit(tmp_pa
         warehouse_backup_interval_seconds=0,
         warehouse_memory_limit="8GB",
     )
+
+
+def test_production_without_postgresql_needs_an_absolute_log_directory(tmp_path):
+    base = {
+        "environment": "production",
+        "jwt_secret": "j" * 48,
+        "refresh_secret": "r" * 48,
+        "warehouse_database": tmp_path / "w.duckdb",
+        "warehouse_memory_limit": "8GB",
+    }
+    # The default is relative, so it would follow the working directory.
+    for changes in ({}, {"local_directory": Path("logs")}):
+        with pytest.raises(ValueError, match="absolute WAREHOUSE_LOCAL_DIR"):
+            Settings(**base, **changes)
+    Settings(**base, local_directory=tmp_path)
+    # With PostgreSQL the access logs are not kept there.
+    Settings(**base, database_url="postgresql://database.example.test/warehouse")
+    # Development may use a relative one.
+    Settings(local_directory=Path("logs"))

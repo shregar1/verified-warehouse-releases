@@ -5,9 +5,7 @@ from urllib.parse import quote
 
 from httpx import Response
 from mcp_types import CallToolResult, TextContent, Tool, ToolAnnotations
-from pydantic import ValidationError
 
-from constants.api.definition.metadata import DOCUMENT_METADATA, MetadataRequestDTO
 from constants.api.envelope import APIResponseField
 from constants.api.status import APIStatus
 from constants.http import HTTPMethod, HTTPStatus
@@ -18,7 +16,6 @@ from constants.middleware.agent import AgentAccess
 from dtos.mcp.grant import MCPGrantDTO
 from dtos.mcp.tool import MCPDTO
 from dtos.middleware.api import APIDTO
-from dtos.response.document.upload import UploadDocumentResponseDTO
 from mcp_server.backend import Backend, BackendUnavailable
 from utilities.agent_tool import AgentToolUtility
 
@@ -63,8 +60,6 @@ class ToolCatalog:
         if api is None:
             return self._error(f"There is no tool named {name}.")
         try:
-            if api is DOCUMENT_METADATA:
-                arguments = MetadataRequestDTO.model_validate(arguments).model_dump(mode="json")
             url, values = self._url(api, arguments)
             is_query = api.method == HTTPMethod.GET
             response = await self.backend.call(
@@ -74,20 +69,10 @@ class ToolCatalog:
                 query=values if is_query else None,
                 body=None if is_query else values,
             )
-        except ValidationError:
-            return self._error("Supply exactly one document UUID as urn.")
         except ToolError as exc:
             return self._error(str(exc))
         except BackendUnavailable:
             return self._error(f"{MCP.TITLE} cannot be reached right now. Try again in a minute.")
-        if api is DOCUMENT_METADATA and response.status_code == api.status_code:
-            body = Backend.body(response) or {}
-            try:
-                metadata = UploadDocumentResponseDTO.model_validate(body.get("data"))
-            except ValidationError:
-                return self._error("The backend returned invalid document metadata.")
-            if metadata.urn != arguments["urn"]:
-                return self._error("The backend returned a different document.")
         return self._result(response, api.status_code)
 
     def _check_count(self, agent: str) -> None:

@@ -8,12 +8,13 @@ from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException
 
 from abstractions import ExceptionLayer
+from configurations.auth.agent import AgentConfiguration
 from configurations.runtime import Settings
 from constants.api.definition import APIS
 from constants.layer.utility import Utility
 from constants.middleware import RateLimit
 from constants.middleware.blacklist import BlacklistType
-from controllers.api.v1.upload import UploadController
+from controllers.api.v1 import CONTROLLERS
 from controllers.health.metrics import MonitoringMiddleware
 from controllers.health.routes import router as probes
 from dependencies.utility import UtilityDependency
@@ -31,7 +32,6 @@ from middlewares import (
     SecurityHeadersMiddleware,
     StaffAccessLogMiddleware,
     TransactionLogMiddleware,
-    UploadConcurrencyMiddleware,
     WebSocketContextMiddleware,
     WebSocketExceptionMiddleware,
     WebSocketMessageMiddleware,
@@ -39,15 +39,11 @@ from middlewares import (
     WhitelistMiddleware,
 )
 from repositories.blacklist import BlacklistRepository
-from repositories.local_upload import LocalDocuments
 from repositories.middleware_log import MiddlewareLogRepository
-from repositories.upload import UploadRepository
 from services.transaction_log import TransactionLogWriter
-from services.upload import Records, Storage
 from utilities.cache.redis import RedisUtility
 from utilities.database.mongo import MongoDatabaseUtility
 from utilities.database.postgres import PostgresDatabaseUtility
-from utilities.document.scanner import DocumentScanner
 from utilities.request.client import trusted_proxies
 from utilities.request.response import (
     handle_database_error,
@@ -57,16 +53,17 @@ from utilities.request.response import (
 )
 from utilities.security.blacklist import BlacklistUtility
 from utilities.security.jwt import JWTUtility
-from utilities.storage.s3 import S3StorageUtility
 
 
 def create_app(
     settings: Settings | None = None,
     *,
-    storage: Storage | None = None,
-    records: Records | None = None,
     blacklist_repository: BlacklistRepository | None = None,
     rate_limit: RateLimitDTO = RateLimit.GLOBAL,
+    # Which agents may call. Left out, it is the deployment's configuration.
+    agent_configuration: AgentConfiguration | None = None,
+    # False builds the application without opening a warehouse. Its operations then answer 503.
+    open_warehouse: bool = True,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     trusted_proxies()  # Reject invalid network settings before accepting requests.
@@ -89,8 +86,6 @@ def create_app(
         else None
     )
 
-    local = LocalDocuments(settings.local_directory)
-    s3 = S3StorageUtility(bucket=settings.bucket) if settings.bucket and storage is None else None
     db = PostgresDatabaseUtility(url=settings.database_url) if settings.database_url else None
     mongo = (
         MongoDatabaseUtility(url=settings.mongo_url)
@@ -109,8 +104,6 @@ def create_app(
             stack.push_async_callback(cache.close)
             if rate_client is not None:
                 stack.push_async_callback(rate_client.aclose)
-            if s3 is not None:
-                stack.push_async_callback(s3.close)
             if db is not None:
                 stack.push_async_callback(db.disconnect)
             if mongo is not None:
@@ -125,15 +118,8 @@ def create_app(
     app = FastAPI(
         title=settings.title, lifespan=lifespan, openapi_url=None if production else "/openapi.json"
     )
-    app.state.storage = storage or s3 or local
-    app.state.records = records or (
-        UploadRepository(postgres_database=db, storage=s3 if production else None)
-        if db is not None
-        else local
-    )
     app.state.blacklist = blacklist
     app.state.last_readiness_check = 0
-    app.state.scanner = DocumentScanner(settings.scanner_socket) if settings.scanner_socket else None
     app.state.database = db
     app.state.logs = logs
     app.state.jwt = jwt
@@ -145,8 +131,6 @@ def create_app(
         app.dependency_overrides[UtilityDependency(Utility.POSTGRES_DATABASE)] = lambda: db
     if mongo is not None:
         app.dependency_overrides[UtilityDependency(Utility.MONGO_DATABASE)] = lambda: mongo
-    if s3 is not None:
-        app.dependency_overrides[UtilityDependency(Utility.STORAGE_S3)] = lambda: s3
 
     app.add_exception_handler(ExceptionLayer, handle_exception)
     app.add_exception_handler(DBAPIError, handle_database_error)
@@ -154,30 +138,30 @@ def create_app(
     app.add_exception_handler(RequestValidationError, handle_validation_error)
     app.include_router(probes)
     router = APIRouter()
-    UploadController.register(router)
-    apis = APIS
-    if settings.document_read:
-        from constants.api.definition.metadata import DOCUMENT_METADATA
-        from controllers.api.v1.metadata import MetadataController
-
-        MetadataController.register(router)
-        apis = (*apis, DOCUMENT_METADATA)
+    for controller in CONTROLLERS:
+        controller.register(router)
     app.include_router(router)
+
+    # Read here, so that a configuration that cannot be read stops the boot. Left to the middleware,
+    # it is read when Starlette builds the stack on the first call, which is uvicorn's lifespan call:
+    # an error there passes for an application without a lifespan, and the server starts anyway, with
+    # no block list and no log writer.
+    if agent_configuration is None and any(api.agent_access.action for api in APIS):
+        agent_configuration = AgentConfiguration.get_instance()
 
     public = ["/health", "/ready"]
     if not production:
         public.extend(("/openapi.json", "/docs", "/redoc", "/docs/oauth2-redirect"))
     # Last added runs first. Compression needs the original ASGI response frames.
-    app.add_middleware(StaffAccessLogMiddleware, apis=apis, repository=logs)
+    app.add_middleware(StaffAccessLogMiddleware, apis=APIS, repository=logs)
     app.add_middleware(CompressionMiddleware)
-    app.add_middleware(UploadConcurrencyMiddleware, max_concurrent=settings.max_concurrent_uploads)
     app.add_middleware(WhitelistMiddleware)
     app.add_middleware(
         RateLimitMiddleware, limit=rate_limit, client=rate_client, prefix=cache.prefix, use_environment=False
     )
-    app.add_middleware(AgentAccessMiddleware, apis=apis)
+    app.add_middleware(AgentAccessMiddleware, apis=APIS, agent_configuration=agent_configuration)
     app.add_middleware(BlacklistMiddleware, blacklist=blacklist, types=BlacklistType.AFTER_LOGIN)
-    app.add_middleware(JWTAuthenticationMiddleware, jwt_utility=jwt, public_paths=public, apis=apis)
+    app.add_middleware(JWTAuthenticationMiddleware, jwt_utility=jwt, public_paths=public, apis=APIS)
     app.add_middleware(BlacklistMiddleware, blacklist=blacklist, types=BlacklistType.BEFORE_LOGIN)
     app.add_middleware(WebSocketMessageMiddleware)
     app.add_middleware(WebSocketOriginMiddleware)

@@ -3,9 +3,9 @@ import base64
 import hashlib
 import json
 import time
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
-from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -21,15 +21,24 @@ from application import create_app
 from configurations.auth.agent import AgentConfiguration
 from configurations.runtime import Settings
 from configurations.store import ConfigStore
-from constants.api.definition.metadata import DOCUMENT_METADATA
+from constants.api.definition import APIDefinition
+from constants.api.path import APIPath
+from constants.api.tag import APITag
+from constants.exception import ExceptionKey
+from constants.layer.agent import Agent
+from constants.layer.service import Service
+from constants.lookup.user_type import UserType
 from constants.mcp import MCP
+from dependencies.service import ServiceDependency
 from dtos.configuration.auth.agent import AgentConfigurationDTO, AgentCredentialDTO
 from dtos.mcp import MCPGrantDTO, MCPSettingDTO
+from dtos.response.release.fetch import ReleaseFetchResponseDTO
 from mcp_server.__main__ import from_environment
 from mcp_server.auth import SignInProvider
 from mcp_server.backend import Backend, BackendUnavailable, ExternalLoginBackend, SignInRefused
 from mcp_server.server import MCPServer
 from mcp_server.tools import ToolCatalog
+from services.release_fetch import ReleaseFetchService
 from utilities.security.key import KeyUtility
 
 
@@ -73,7 +82,7 @@ def make_grant():
 @pytest.fixture
 def setting():
     return MCPSettingDTO(
-        agent="DOCUMENT_READER",
+        agent=Agent.ANALYST,
         agent_key=KeyUtility().generate(),
         mcp_key=KeyUtility().generate(),
         public_url="http://localhost:8100",
@@ -142,7 +151,7 @@ async def test_mcp_sign_in_and_shared_store_outage(setting, oauth):
     credential = AgentCredentialDTO(
         key_hash=KeyUtility().hash(setting.agent_key),
         access={"read": True, "write": False, "delete": True},
-        tags=["DOCUMENT"],
+        tags=[APITag.RELEASE],
     )
     configuration = AgentConfigurationDTO.model_construct(
         agents={setting.agent: credential}, mcp_key_hash=KeyUtility().hash(setting.mcp_key)
@@ -226,6 +235,30 @@ def test_tool_results_preserve_enveloped_data_and_empty_success():
     assert not empty.is_error and empty.content[0].text == "null"
 
 
+@pytest.mark.asyncio
+async def test_a_value_in_the_path_is_quoted_there_and_sent_only_once():
+    # No operation served has a value in its path yet, so a copy of the release read stands in.
+    by_path = APIDefinition.RELEASE_FETCH.model_copy(update={"path": APIPath.RUN_FETCH})
+    sent = []
+
+    class Recorder:
+        async def call(self, **request):
+            sent.append(request)
+            return httpx.Response(200, json={"status": "SUCCESS", "data": {}})
+
+    catalog = ToolCatalog("DEMO", SimpleNamespace(tools=lambda **kwargs: [by_path]), Recorder())
+    name = by_path.operation_id
+    result = await catalog.call(make_grant(), name, {"urn": "a/b?c", "wait_seconds": 5})
+    assert not result.is_error, result.content
+    [request] = sent
+    assert request["url"] == by_path.url.format(urn="a%2Fb%3Fc")
+    assert request["query"] == {"wait_seconds": 5} and request["body"] is None
+    # A value that would point the call at another operation is refused before anything is sent.
+    for value in ("", ".", ".."):
+        assert (await catalog.call(make_grant(), name, {"urn": value})).is_error
+    assert len(sent) == 1
+
+
 @pytest.fixture
 def configured_agent(monkeypatch, tmp_path, setting):
     config = {
@@ -233,7 +266,7 @@ def configured_agent(monkeypatch, tmp_path, setting):
         "agents": {
             setting.agent: {
                 "key_hash": KeyUtility().hash(setting.agent_key),
-                "tags": ["DOCUMENT"],
+                "tags": [APITag.RELEASE],
                 "access": {"read": True, "write": False, "delete": False},
             }
         },
@@ -253,7 +286,6 @@ def configured_agent(monkeypatch, tmp_path, setting):
         "MCP_PUBLIC_URL": setting.public_url,
         "MCP_BACKEND_URL": setting.backend_url,
         "MCP_LOGIN_URL": "https://identity.test/sign-in",
-        "WAREHOUSE_DOCUMENT_READ": "true",
     }.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr("configurations.auth.agent.config_store", ConfigStore())
@@ -262,11 +294,11 @@ def configured_agent(monkeypatch, tmp_path, setting):
 
 
 @pytest.mark.asyncio
-async def test_mcp_requires_explicit_opt_in_and_read_access(setting, configured_agent, monkeypatch):
-    monkeypatch.delenv("WAREHOUSE_DOCUMENT_READ")
+async def test_mcp_offers_the_release_tool_only_with_read_access(setting, configured_agent):
     server = from_environment()
+    tool = APIDefinition.RELEASE_FETCH.operation_id
     try:
-        assert not server.catalog.list("ADMIN")
+        assert [listed.name for listed in server.catalog.list(UserType.ADMIN)] == [tool]
     finally:
         await server.backend.aclose()
     credential = configured_agent.config.agents[setting.agent]
@@ -274,11 +306,9 @@ async def test_mcp_requires_explicit_opt_in_and_read_access(setting, configured_
     config = configured_agent.config.model_copy(update={"agents": {setting.agent: no_read}})
     backend = FakeBackend(setting)
     try:
-        restricted = MCPServer(setting, backend, SimpleNamespace(config=config), document_read=True)
-        assert not restricted.catalog.list("ADMIN")
-        assert (
-            await restricted.catalog.call(make_grant(), "document_metadata", {"urn": str(uuid4())})
-        ).is_error
+        restricted = MCPServer(setting, backend, SimpleNamespace(config=config))
+        assert not restricted.catalog.list(UserType.ADMIN)
+        assert (await restricted.catalog.call(make_grant(), tool, {})).is_error
     finally:
         await backend.aclose()
 
@@ -287,21 +317,29 @@ async def test_mcp_requires_explicit_opt_in_and_read_access(setting, configured_
 async def test_external_sign_in_and_read_only_tool_over_mcp(
     setting, oauth, configured_agent, monkeypatch, tmp_path
 ):
-    urn = str(uuid4())
-    metadata = {
-        "urn": urn,
-        "file_name": "file.txt",
-        "content_type": "text/plain",
-        "size_bytes": 3,
-        "created_at": "2026-01-01T00:00:00Z",
-    }
-    calls = []
-    api = create_app(Settings(document_read=True, local_directory=tmp_path / "documents"))
-    await api.state.records.record(
-        urn=UUID(urn), owner="demo", **{k: v for k, v in metadata.items() if k != "urn"}
+    release = ReleaseFetchResponseDTO(
+        id="5d41402abc4b2a76b9719d911017c592",
+        sequence=1,
+        published_at=datetime(2026, 1, 1, tzinfo=UTC),
+        artifacts={"line_financials": "artifact_0cc175b9c0f1b6a831c399e269772661"},
     )
+
+    class PublishedRelease(ReleaseFetchService):
+        async def run(self, request):
+            return release
+
+    calls = []
+    api = create_app(
+        Settings(local_directory=tmp_path / "warehouse"),
+        agent_configuration=configured_agent,
+        open_warehouse=False,
+    )
+    # No warehouse is opened, so a release of the test's own stands in for the published one.
+    api.dependency_overrides[ServiceDependency(Service.RELEASE_FETCH)] = lambda: PublishedRelease()
     api_transport = httpx.ASGITransport(app=api)
-    access_token = api.state.jwt.create_access_token("demo", user_type_code="ADMIN", agent=setting.agent)
+    access_token = api.state.jwt.create_access_token(
+        "demo", user_type_code=UserType.ANALYST, agent=setting.agent
+    )
 
     async def reply(request):
         calls.append(request.url)
@@ -313,15 +351,10 @@ async def test_external_sign_in_and_read_only_tool_over_mcp(
                 "agent": setting.agent,
             }
             assert not {"x-agent-key", "x-mcp-key", "cookie", "authorization"}.intersection(request.headers)
-            return httpx.Response(
-                200,
-                json={
-                    "status": "SUCCESS",
-                    "data": {**make_grant().model_dump(), "access_token": access_token},
-                },
-            )
+            grant = {**make_grant().model_dump(), "access_token": access_token, "user_type": UserType.ANALYST}
+            return httpx.Response(200, json={"status": "SUCCESS", "data": grant})
         assert request.method == "GET"
-        assert str(request.url) == setting.backend_url + DOCUMENT_METADATA.url.format(urn=urn)
+        assert str(request.url) == setting.backend_url + APIDefinition.RELEASE_FETCH.url
         assert request.headers["x-agent-key"] == setting.agent_key
         assert request.headers["x-mcp-key"] == setting.mcp_key
         assert request.headers["authorization"] == f"Bearer {access_token}"
@@ -381,15 +414,16 @@ async def test_external_sign_in_and_read_only_tool_over_mcp(
             assert response.status_code == 200, response.text
             return response.json()["result"]
 
+        tool = APIDefinition.RELEASE_FETCH.operation_id
         tools = (await request("tools/list", {}))["tools"]
-        assert [tool["name"] for tool in tools] == ["document_metadata"]
+        assert [listed["name"] for listed in tools] == [tool]
         assert tools[0]["annotations"]["readOnlyHint"]
-        result = await request("tools/call", {"name": "document_metadata", "arguments": {"urn": urn}})
-        assert json.loads(result["content"][0]["text"]) == metadata
-        assert (await request("tools/call", {"name": "document_upload", "arguments": {"urn": urn}}))[
-            "isError"
-        ]
-        assert (await server.catalog.call(make_grant(), "document_metadata", {"urn": "invalid"})).is_error
+        result = await request("tools/call", {"name": tool, "arguments": {}})
+        assert json.loads(result["content"][0]["text"]) == release.model_dump(mode="json")
+        assert (await request("tools/call", {"name": "run_create", "arguments": {}}))["isError"]
+        refused = make_grant().model_copy(update={"user_type": "USER"})
+        assert (await server.catalog.call(refused, tool, {})).is_error
+        # The sign-in and the one permitted read.
         assert len(calls) == 2
 
 
@@ -424,3 +458,64 @@ async def test_login_rejections_and_invalid_grants(setting, status, body, error)
 def test_login_endpoint_is_fixed_to_an_approved_origin(setting, address):
     with pytest.raises(ValueError):
         ExternalLoginBackend(setting, address)
+
+
+class StaticAgentConfiguration(AgentConfiguration):
+    """An agent configuration given by the test, so no config file or MongoDB is read."""
+
+    def __init__(self, data):
+        self.data = data
+        super().__init__()
+
+    def load(self):
+        return self.validate(self.data)
+
+
+@pytest.mark.asyncio
+async def test_analyst_agent_reaches_the_release_fetch_operation(setting, tmp_path):
+    analyst = setting.model_copy(update={"agent": Agent.ANALYST})
+    configuration = StaticAgentConfiguration(
+        {
+            "mcp_key_hash": KeyUtility().hash(analyst.mcp_key),
+            "agents": {
+                analyst.agent: {
+                    "key_hash": KeyUtility().hash(analyst.agent_key),
+                    "tags": [APITag.RELEASE],
+                    "access": {"read": True, "write": False, "delete": False},
+                }
+            },
+        }
+    )
+    api = create_app(
+        Settings(local_directory=tmp_path), agent_configuration=configuration, open_warehouse=False
+    )
+    api_transport = httpx.ASGITransport(app=api)
+    answers = []
+
+    async def reply(request):
+        response = await api_transport.handle_async_request(request)
+        answers.append((request.method, request.url.path, response.status_code, await response.aread()))
+        return response
+
+    grant = make_grant().model_copy(
+        update={
+            "access_token": api.state.jwt.create_access_token(
+                "analyst", user_type_code=UserType.ANALYST, agent=analyst.agent
+            ),
+            "user_urn": "analyst",
+            "user_type": UserType.ANALYST,
+        }
+    )
+    tool = APIDefinition.RELEASE_FETCH.operation_id
+    async with (
+        api.router.lifespan_context(api),
+        httpx.AsyncClient(transport=httpx.MockTransport(reply), base_url=analyst.backend_url) as client,
+    ):
+        server = MCPServer(analyst, FakeBackend(analyst, client), configuration)
+        assert [listed.name for listed in server.catalog.list(UserType.ANALYST)] == [tool]
+        assert not server.catalog.list("USER")
+        result = await server.catalog.call(grant, tool, {})
+    ((method, url, status, body),) = answers
+    assert (method, url, status) == ("GET", APIDefinition.RELEASE_FETCH.url, 503)
+    assert json.loads(body)["responseKey"] == ExceptionKey.WAREHOUSE_UNAVAILABLE
+    assert result.is_error

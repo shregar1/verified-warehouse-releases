@@ -4,7 +4,6 @@ from constants.api.abstraction import IAPIConstant
 
 
 class APIMessage(IAPIConstant):
-    DOCUMENT_UPLOADED: Final[str] = "Document uploaded"
     PRODUCT_LISTED: Final[str] = "Data products listed"
     PRODUCT_FETCHED: Final[str] = "Product rows retrieved"
     RELEASE_FETCHED: Final[str] = "Active release retrieved"

@@ -15,10 +15,10 @@ async def test_only_completed_readiness_checks_advance_heartbeat(tmp_path, monke
     now = 100
     monkeypatch.setattr("controllers.health.routes.time", lambda: now)
     token = "m" * 40
-    storage = AsyncMock()
-    storage.ready.side_effect = [False, True]
     settings = Settings(local_directory=tmp_path, metrics_token=token)
-    app = create_app(settings, storage=storage, records=storage)
+    app = create_app(settings)
+    log_store = AsyncMock(side_effect=[False, True])
+    monkeypatch.setattr(app.state.logs, "ready", log_store)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
@@ -48,7 +48,7 @@ async def test_only_completed_readiness_checks_advance_heartbeat(tmp_path, monke
             entered.set()
             await asyncio.Event().wait()
 
-        storage.ready.side_effect = blocked
+        log_store.side_effect = blocked
         probe = asyncio.create_task(client.get("/ready"))
         await asyncio.wait_for(entered.wait(), 1)
         probe.cancel()
@@ -57,7 +57,7 @@ async def test_only_completed_readiness_checks_advance_heartbeat(tmp_path, monke
         assert await heartbeat() == 120
 
 
-@pytest.mark.parametrize("timer", ["backup", "reconcile", "prune"])
+@pytest.mark.parametrize("timer", ["prune"])
 def test_timer_service_reports_outcome_and_recovers(tmp_path, monkeypatch, timer):
     service = Path(__file__).resolve().parents[1] / "deploy" / f"warehouse-{timer}.service"
     config = service.read_text()
@@ -84,9 +84,16 @@ def test_timer_service_reports_outcome_and_recovers(tmp_path, monkeypatch, timer
         ]
 
 
+def test_a_timer_that_no_longer_exists_is_refused(tmp_path):
+    for timer in ("backup", "reconcile"):
+        with pytest.raises(ValueError, match="Unknown timer"):
+            timer_metrics.publish(tmp_path, timer, "success")
+    assert not list(tmp_path.iterdir())
+
+
 def test_failed_timer_metric_publication_preserves_previous_snapshot(tmp_path, monkeypatch):
-    timer_metrics.publish(tmp_path, "backup", "success")
-    path = tmp_path / "warehouse_backup.prom"
+    timer_metrics.publish(tmp_path, "prune", "success")
+    path = tmp_path / "warehouse_prune.prom"
     previous = path.read_bytes()
 
     def fail_replace(*args):
@@ -94,6 +101,6 @@ def test_failed_timer_metric_publication_preserves_previous_snapshot(tmp_path, m
 
     monkeypatch.setattr(Path, "replace", fail_replace)
     with pytest.raises(OSError, match="unavailable"):
-        timer_metrics.publish(tmp_path, "backup", "timeout")
+        timer_metrics.publish(tmp_path, "prune", "timeout")
     assert list(tmp_path.iterdir()) == [path]
     assert path.read_bytes() == previous

@@ -2,7 +2,6 @@ from constants.layer.abstraction import ILayerConstant
 
 
 class Orchestrator(ILayerConstant):
-    UPLOAD = "UPLOAD"
     PRODUCT_LIST = "PRODUCT_LIST"
     PRODUCT_FETCH = "PRODUCT_FETCH"
     RELEASE_FETCH = "RELEASE_FETCH"

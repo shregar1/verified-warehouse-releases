@@ -21,13 +21,7 @@ async def ready(request: Request) -> JSONResponse:
     state = request.app.state
     try:
         async with asyncio.timeout(3):
-            available = state.blacklist.ready and await state.storage.ready()
-            if available:
-                available = await state.logs.ready()
-            if available and state.scanner is not None:
-                available = await state.scanner.ready()
-            if available and state.records is not state.storage:
-                available = await state.records.ready()
+            available = state.blacklist.ready and await state.logs.ready()
     except Exception as exc:  # noqa: BLE001 - any failed dependency check means unready
         logger.warning(f"Readiness check failed ({type(exc).__name__})")
         available = False

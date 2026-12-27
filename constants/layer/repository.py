@@ -5,7 +5,6 @@ from constants.layer.abstraction import ILayerConstant
 
 class Repository(ILayerConstant):
     # Add each repository here. The value is the name itself.
-    UPLOAD: Final[str] = "UPLOAD"
     BLACKLIST: Final[str] = "BLACKLIST"
     # One repository for each kind of warehouse record it writes, and one for pinned reads.
     WAREHOUSE_SOURCE: Final[str] = "WAREHOUSE_SOURCE"

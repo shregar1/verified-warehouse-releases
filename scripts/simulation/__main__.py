@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from application import create_app
 from configurations.runtime import Settings
 from dtos.simulation import CaseResultDTO
+from scripts.simulation.configuration import SimulationAgentConfiguration
 from scripts.simulation.journeys import JOURNEYS
 from scripts.simulation.runner import SimulationRunner
 from utilities.simulation.client import SimulationClient
@@ -13,9 +14,12 @@ from utilities.simulation.client import SimulationClient
 class Simulation:
     def run(self, *, strict: bool = False) -> int:
         results: list[CaseResultDTO] = []
-        # Never load deployment credentials, databases or object storage for examples.
+        # Never load deployment credentials, configuration or databases for examples.
         with TemporaryDirectory() as directory:
-            app = create_app(Settings(local_directory=Path(directory)))
+            app = create_app(
+                Settings(local_directory=Path(directory)),
+                agent_configuration=SimulationAgentConfiguration(),
+            )
             token = app.state.jwt.create_access_token("simulation", user_type_code="ADMIN")
             with SimulationClient(app) as client:
                 runner = SimulationRunner(client, {"admin_token": token})

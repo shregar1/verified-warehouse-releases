@@ -25,7 +25,7 @@ class PayloadSize(IConstant):
         max_url_bytes=8 * KB,
     )
 
-    # Definitions whose size is enforced, such as APIDefinition.DOCUMENT_UPLOAD.
+    # Definitions whose size is enforced, such as one with size=APISize.RUN_CREATE.
     # Limits a definition leaves out stay global. When several match, the last one wins.
     RULES: Final[tuple[APIDTO, ...]] = APIS
 

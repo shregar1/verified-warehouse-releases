@@ -21,37 +21,44 @@ tests:
         alertname: WarehouseReadinessProbeMissing
         exp_alerts: []
 
-  - name: A failed backup clears when it succeeds and missing reconciliation is detected
+  - name: A failed prune clears when it succeeds
     interval: 1m
     input_series:
       - series: 'up{job="warehouse-jobs",instance="ops-1"}'
-        values: '1+0x7'
-      - series: 'warehouse_timer_success{job="warehouse-jobs",instance="ops-1",timer="backup"}'
-        values: '0 0 1+0x5'
-      - series: 'warehouse_timer_last_completion_timestamp_seconds{job="warehouse-jobs",instance="ops-1",timer="backup"}'
-        values: '0 0 120+0x5'
-      - series: 'warehouse_timer_success{job="warehouse-jobs",instance="ops-1",timer="reconcile"}'
-        values: '_ _ _ _ _ _ _ 1'
-      - series: 'warehouse_timer_last_completion_timestamp_seconds{job="warehouse-jobs",instance="ops-1",timer="reconcile"}'
-        values: '_ _ _ _ _ _ _ 420'
+        values: '1+0x2'
+      - series: 'warehouse_timer_success{job="warehouse-jobs",instance="ops-1",timer="prune"}'
+        values: '0 0 1'
+      - series: 'warehouse_timer_last_completion_timestamp_seconds{job="warehouse-jobs",instance="ops-1",timer="prune"}'
+        values: '0 0 120'
     alert_rule_test:
       - eval_time: 1m
         alertname: WarehouseTimerFailed
         exp_alerts:
-          - exp_labels: {job: warehouse-jobs, instance: ops-1, timer: backup, severity: critical}
+          - exp_labels: {job: warehouse-jobs, instance: ops-1, timer: prune, severity: critical}
             exp_annotations:
-              summary: Warehouse backup failed on ops-1
+              summary: Warehouse prune failed on ops-1
               description: Inspect the service journal and resolve the failed job before rerunning it.
       - eval_time: 2m
         alertname: WarehouseTimerFailed
         exp_alerts: []
+
+  - name: Missing prune metrics are detected until they appear
+    interval: 1m
+    input_series:
+      - series: 'up{job="warehouse-jobs",instance="ops-1"}'
+        values: '1+0x7'
+      - series: 'warehouse_timer_success{job="warehouse-jobs",instance="ops-1",timer="prune"}'
+        values: '_ _ _ _ _ _ _ 1'
+      - series: 'warehouse_timer_last_completion_timestamp_seconds{job="warehouse-jobs",instance="ops-1",timer="prune"}'
+        values: '_ _ _ _ _ _ _ 420'
+    alert_rule_test:
       - eval_time: 6m
         alertname: WarehouseTimerMetricsUnavailable
         exp_alerts:
           - exp_labels: {job: warehouse-jobs, instance: ops-1, severity: critical}
             exp_annotations:
               summary: Scheduled job metrics missing
-              description: Verify Node Exporter and both timer state files. Check systemd journals for reporting errors.
+              description: Verify Node Exporter and the prune timer state file. Check systemd journals for reporting errors.
       - eval_time: 7m
         alertname: WarehouseTimerMetricsUnavailable
         exp_alerts: []
@@ -59,7 +66,7 @@ tests:
   - name: A successful but overdue job still alerts
     interval: 1m
     input_series:
-      - series: 'warehouse_timer_last_completion_timestamp_seconds{job="warehouse-jobs",instance="ops-1",timer="reconcile"}'
+      - series: 'warehouse_timer_last_completion_timestamp_seconds{job="warehouse-jobs",instance="ops-1",timer="prune"}'
         values: '0+0x1561'
     alert_rule_test:
       - eval_time: 26h
@@ -68,7 +75,7 @@ tests:
       - eval_time: 26h1m
         alertname: WarehouseTimerOverdue
         exp_alerts:
-          - exp_labels: {job: warehouse-jobs, instance: ops-1, timer: reconcile, severity: critical}
+          - exp_labels: {job: warehouse-jobs, instance: ops-1, timer: prune, severity: critical}
             exp_annotations:
-              summary: Warehouse reconcile overdue on ops-1
+              summary: Warehouse prune overdue on ops-1
               description: Check the daily timer schedule and investigate stopped or stalled services.

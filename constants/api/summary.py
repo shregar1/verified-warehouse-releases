@@ -4,8 +4,6 @@ from constants.api.abstraction import IAPIConstant
 
 
 class APISummary(IAPIConstant):
-    DOCUMENT_UPLOAD: Final[str] = "Upload a document"
-    DOCUMENT_METADATA: Final[str] = "Read document metadata"
     PRODUCT_LIST: Final[str] = "List data products"
     PRODUCT_FETCH: Final[str] = "Read rows of a data product"
     RELEASE_FETCH: Final[str] = "Read the active release"

@@ -1,5 +1,7 @@
+import hashlib
 import os
 import sys
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock
 
@@ -58,6 +60,19 @@ async def test_sqs_success_and_failure_are_observable():
     await queue.close()
     await queue.close()
     client.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_checksum_closes_body_and_uses_streamed_reads():
+    data = b"a" * (1024 * 1024 + 1)
+    body = BytesIO(data)
+    storage = S3StorageUtility(bucket="bucket")
+    client = storage._client = Mock()
+    client.get_object.return_value = {"Body": body}
+    assert await storage.object_sha256("folder/file") == hashlib.sha256(data).hexdigest()
+    assert body.closed
+    client.get_object.assert_called_once_with(Bucket="bucket", Key="folder/file")
+    await storage.close()
 
 
 @pytest.mark.asyncio

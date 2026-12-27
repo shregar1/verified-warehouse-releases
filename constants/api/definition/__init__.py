@@ -1,10 +1,10 @@
 from inspect import getmembers
 
-from constants.api.definition.document import DocumentAPI
+from constants.api.definition.release import ReleaseAPI
 from dtos.middleware.api import APIDTO
 
 
-class APIDefinition(DocumentAPI):
+class APIDefinition(ReleaseAPI):
     @property
     def entity(self) -> str:
         return "APIDefinition"

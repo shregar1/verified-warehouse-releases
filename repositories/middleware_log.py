@@ -1,4 +1,5 @@
 import asyncio
+import os
 from pathlib import Path
 from typing import Any
 
@@ -31,9 +32,11 @@ class MiddlewareLogRepository:
     async def ready(self) -> bool:
         if self.database is None:
             return await asyncio.to_thread(self._local_ready)
+        # A standby or a read-only session keeps its grants, so those alone do not say a write can happen.
         row = await self.database.fetch_one(
             text("""
-            SELECT has_table_privilege('public.transaction_log', 'INSERT')
+            SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only') = 'off'
+               AND has_table_privilege('public.transaction_log', 'INSERT')
                AND has_table_privilege('public.staff_access_log', 'INSERT') AS ready
         """)
         )
@@ -41,6 +44,10 @@ class MiddlewareLogRepository:
 
     def _local_ready(self) -> bool:
         assert self.local is not None
+        # SQLite goes on reading a file it may not write, and a write also needs the directory.
+        file = self.directory / "middleware.sqlite3"
+        if not (os.access(self.directory, os.W_OK) and os.access(file, os.W_OK)):
+            return False
         with self.local.connect() as connection:
             for table in (transaction_log, staff_access_log):
                 connection.execute(table.select().limit(0))

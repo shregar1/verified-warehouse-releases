@@ -38,7 +38,7 @@ class TransactionLogMiddleware:
             await self.app(scope, receive, track_status)
         finally:
             state = scope.get("state", {})
-            # Literal paths and query strings can contain credentials or document identifiers.
+            # Literal paths and query strings can contain credentials or record identifiers.
             route = getattr(scope.get("route"), "path", "unmatched")
             elapsed = (time.perf_counter() - started) * 1000
             if route_path(scope) not in UNRECORDED:

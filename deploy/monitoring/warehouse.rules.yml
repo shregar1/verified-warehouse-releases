@@ -15,7 +15,7 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: Repeated readiness failures on {{ $labels.instance }}
-          description: Check /ready and inspect storage, database, scanner and blacklist health.
+          description: Check /ready and inspect database and blacklist health.
 
       - alert: WarehouseReadinessProbeMissing
         expr: |
@@ -36,35 +36,7 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: Over 5% of HTTP responses are server errors on {{ $labels.instance }}
-          description: Compare the latest deployment with request logs, readiness and upload failures.
-
-      - alert: WarehouseUploadCleanupFailed
-        expr: increase(warehouse_upload_cleanup_failures_total{job="warehouse-api"}[10m]) > 0
-        labels: {severity: warning}
-        annotations:
-          summary: Upload cleanup failed on {{ $labels.instance }}
-          description: Check object deletion permissions and review pending attempts with reconciliation.
-
-      - alert: WarehouseUploadCommitUncertain
-        expr: increase(warehouse_upload_uncertain_commits_total{job="warehouse-api"}[10m]) > 0
-        labels: {severity: warning}
-        annotations:
-          summary: Upload commit outcome unknown on {{ $labels.instance }}
-          description: Check PostgreSQL metadata and the attempt log before any object deletion.
-
-      - alert: WarehouseUploadSaturation
-        expr: increase(warehouse_upload_concurrency_rejections_total{job="warehouse-api"}[5m]) >= 5
-        labels: {severity: warning}
-        annotations:
-          summary: Upload slots exhausted on {{ $labels.instance }}
-          description: Check storage and scanner latency, temporary disk and memory before scaling.
-
-      - alert: WarehouseScannerFailed
-        expr: increase(warehouse_scanner_failures_total{job="warehouse-api"}[5m]) > 0
-        labels: {severity: critical}
-        annotations:
-          summary: Document scanner failed on {{ $labels.instance }}
-          description: Check clamd health, socket permissions, stream limits and timeout logs.
+          description: Compare the latest deployment with request logs and readiness failures.
 
       - alert: WarehouseStorageProbeFailed
         expr: increase(warehouse_storage_probe_failures_total{job="warehouse-api"}[5m]) > 0
@@ -127,14 +99,14 @@ groups:
           up{job="warehouse-jobs"} == 0 or absent(up{job="warehouse-jobs"})
           or (up{job="warehouse-jobs"} == 1 unless on (job,instance)
             count by (job,instance) (
-              warehouse_timer_last_completion_timestamp_seconds{job="warehouse-jobs",timer=~"backup|reconcile"}
+              warehouse_timer_last_completion_timestamp_seconds{job="warehouse-jobs",timer="prune"}
               and warehouse_timer_success{job="warehouse-jobs"}
-            ) == 2)
+            ) == 1)
         for: 5m
         labels: {severity: critical}
         annotations:
           summary: Scheduled job metrics missing
-          description: Verify Node Exporter and both timer state files. Check systemd journals for reporting errors.
+          description: Verify Node Exporter and the prune timer state file. Check systemd journals for reporting errors.
 
       - alert: WarehouseTimerFailed
         expr: warehouse_timer_success{job="warehouse-jobs"} == 0

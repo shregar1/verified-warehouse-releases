@@ -17,10 +17,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from configurations.auth.agent import AgentConfiguration
-from constants.api.definition.metadata import DOCUMENT_METADATA
 from constants.http import HTTPMethod, HTTPStatus
 from constants.mcp import MCP
-from constants.middleware.agent import AgentAccess
 from dtos.mcp.grant import MCPGrantDTO
 from dtos.mcp.setting import MCPSettingDTO
 from mcp_server.auth import GrantToken, SignInProvider
@@ -40,7 +38,6 @@ class MCPServer:
         agent_configuration: AgentConfiguration | None = None,
         *,
         code_redis: Redis | None = None,
-        document_read: bool = False,
     ) -> None:
         self.setting = setting
         configuration = agent_configuration or AgentConfiguration.get_instance()
@@ -50,7 +47,6 @@ class MCPServer:
             agent=setting.agent,
             agent_tool_utility=AgentToolUtility(agent_configuration=configuration),
             backend=self.backend,
-            apis=(*AgentAccess.APIS, DOCUMENT_METADATA) if document_read else AgentAccess.APIS,
         )
         self.provider = SignInProvider(setting, code_redis=code_redis)
         self.page = SignInPage(

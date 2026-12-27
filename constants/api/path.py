@@ -13,16 +13,6 @@ class APIPath(IAPIConstant):
     # One path for each API, grouped by its first part.
 
     # admin
-    # "/api/v1/admin/document/{urn}/upload"
-    ADMIN_DOCUMENT_UPLOAD: Final[APIPathDTO] = APIPathDTO(
-        base_url=APIBaseURL.API,
-        version=APIVersion.V1,
-        user=APIUser.ADMIN,
-        resource=APIResource.DOCUMENT,
-        parts=("{urn}",),
-        action=APIAction.UPLOAD,
-    )
-
     # "/api/v1/admin/maintenance/create"
     ADMIN_MAINTENANCE_CREATE: Final[APIPathDTO] = APIPathDTO(
         base_url=APIBaseURL.API,

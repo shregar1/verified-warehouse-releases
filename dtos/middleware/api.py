@@ -24,7 +24,7 @@ from utilities.pydantic import BooleanField, DictField, DTOField, IField, Intege
 
 @cache
 def _path_pattern(path: str) -> re.Pattern[str]:
-    # "/document/{urn}" matches "/document/" followed by any single value.
+    # "/run/{urn}/fetch" matches "/run/", then any single value, then "/fetch".
     return re.compile("[^/]+".join(re.escape(part) for part in re.split(r"\{[^/{}]+\}", path)))
 
 

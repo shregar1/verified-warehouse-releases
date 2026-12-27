@@ -5,7 +5,7 @@ import uvicorn
 from dotenv import load_dotenv
 
 from application import create_app
-from scripts.verify_release import production_app
+from production import production_app
 from startup import logger
 
 load_dotenv(Path.cwd() / ".env")

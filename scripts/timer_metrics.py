@@ -8,10 +8,10 @@ from time import time
 
 
 def publish(directory: Path, timer: str, result: str) -> None:
-    if timer not in {"backup", "reconcile", "prune"}:
+    if timer != "prune":
         raise ValueError("Unknown timer")
-    # Node Exporter can read the two numeric samples without access to the
-    # backup or the service environment. It only collects complete .prom files.
+    # Node Exporter can read the two numeric samples without access to the job's data
+    # or the service environment. It only collects complete .prom files.
     samples = (
         "# HELP warehouse_timer_last_completion_timestamp_seconds Unix timestamp of the last completed run.\n"
         "# TYPE warehouse_timer_last_completion_timestamp_seconds gauge\n"
@@ -33,7 +33,7 @@ def publish(directory: Path, timer: str, result: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("timer", choices=("backup", "reconcile", "prune"))
+    parser.add_argument("timer", choices=("prune",))
     args = parser.parse_args()
     publish(Path(os.environ["STATE_DIRECTORY"]), args.timer, os.environ["SERVICE_RESULT"])
 

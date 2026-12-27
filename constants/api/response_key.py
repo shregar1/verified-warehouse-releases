@@ -4,7 +4,7 @@ from constants.api.abstraction import IAPIConstant
 
 
 class APIResponseKey(IAPIConstant):
-    # What the API is about, what it does and an APIStatus: DOCUMENT_UPLOAD_SUCCESS, DOCUMENT_UPLOAD_FAILED.
+    # What the API is about, what it does and an APIStatus: RELEASE_FETCH_SUCCESS, RELEASE_FETCH_FAILED.
     ENTITY_ACTION: Final[str] = "{entity}_{action_type}_{api_status}"
 
     # One for each HTTP error status.

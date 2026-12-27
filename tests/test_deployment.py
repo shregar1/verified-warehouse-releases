@@ -1,7 +1,10 @@
 import os
+import re
 import subprocess
 import sys
+from dataclasses import replace
 from hashlib import sha256
+from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -9,10 +12,14 @@ from unittest.mock import AsyncMock, Mock
 import httpx
 import pytest
 
+import production
+from application import create_app
 from configurations.runtime import Settings
+from constants.api.definition import APIDefinition
 from deploy import release
+from production import production_settings
 from scripts import verify_release
-from scripts.verify_release import production_settings, staging_url, storage_roundtrip
+from scripts.verify_release import staging_url
 
 
 def candidate(root: Path, name: str):
@@ -76,30 +83,43 @@ def test_checksum_mismatch_never_installs(tmp_path, monkeypatch):
 
 
 def test_production_preflight_requires_explicit_settings(monkeypatch):
-    monkeypatch.setenv("WAREHOUSE_ENV", "development")
-    with pytest.raises(RuntimeError, match="production"):
+    for name in ("DATABASE_URL", "REDIS_URL", "RATE_LIMIT_REDIS_URL"):
+        monkeypatch.delenv(name, raising=False)
+    # A development build is refused even with everything else a release needs.
+    for key, value in {
+        "WAREHOUSE_ENV": "development",
+        "METRICS_TOKEN": "c" * 40,
+        "WAREHOUSE_STAGE": "production",
+    }.items():
+        monkeypatch.setenv(key, value)
+    with pytest.raises(RuntimeError, match="WAREHOUSE_ENV"):
         production_settings()
     for key, value in {
         "WAREHOUSE_ENV": "production",
-        "WAREHOUSE_STAGE": "production",
-        "DATABASE_URL": "postgresql://unused/test",
-        "STORAGE_BUCKET": "test",
         "JWT_SECRET": "a" * 40,
         "JWT_REFRESH_SECRET": "b" * 40,
-        "METRICS_TOKEN": "c" * 40,
-        "RATE_LIMIT_REDIS_URL": "redis://unused",
-        "DOCUMENT_SCAN_POLICY": "required",
-        "STORAGE_PUBLIC_BASE_URL": "",
-        "R2_PUBLIC_BASE_URL": "",
-        "CLAMD_SOCKET": "",
         "WAREHOUSE_DATABASE": "/var/lib/warehouse/warehouse.duckdb",
         "WAREHOUSE_MEMORY_LIMIT": "8GB",
+        "WAREHOUSE_LOCAL_DIR": "/var/lib/warehouse",
     }.items():
         monkeypatch.setenv(key, value)
-    with pytest.raises(ValueError, match="CLAMD_SOCKET"):
+    monkeypatch.delenv("WAREHOUSE_STAGE")
+    with pytest.raises(RuntimeError, match="WAREHOUSE_STAGE"):
         production_settings()
-    monkeypatch.setenv("CLAMD_SOCKET", "/run/clamd")
-    assert production_settings().scanner_socket == Path("/run/clamd")
+    monkeypatch.setenv("WAREHOUSE_STAGE", "production")
+    # Neither PostgreSQL nor a shared Redis is required.
+    settings = production_settings()
+    assert (settings.database_url, settings.rate_limit_url) == ("", "")
+    # Without PostgreSQL the access logs need a directory that does not move with the release.
+    monkeypatch.delenv("WAREHOUSE_LOCAL_DIR")
+    with pytest.raises(ValueError, match="WAREHOUSE_LOCAL_DIR"):
+        production_settings()
+    # A database URL that is set is pinned to one port.
+    monkeypatch.setenv("DATABASE_URL", "postgresql://database.example.test/warehouse")
+    assert production_settings().database_url == "postgresql://database.example.test:5432/warehouse"
+    monkeypatch.delenv("METRICS_TOKEN")
+    with pytest.raises(RuntimeError, match="METRICS_TOKEN"):
+        production_settings()
 
 
 def test_staging_checks_refuse_live_host_or_plaintext(monkeypatch):
@@ -116,17 +136,6 @@ def test_staging_checks_refuse_live_host_or_plaintext(monkeypatch):
     monkeypatch.setenv("STAGING_BASE_URL", "https://wrong.example.test/prefix")
     with pytest.raises(RuntimeError, match="match"):
         staging_url()
-
-
-@pytest.mark.asyncio
-async def test_bad_readback_still_cleans_up_temporary_object():
-    storage = AsyncMock()
-    storage.download_bytes.return_value = b"invalid"
-    with pytest.raises(RuntimeError, match="mismatch"):
-        await storage_roundtrip(storage)
-    key = storage.upload_bytes.await_args.args[0]
-    assert key.startswith("_warehouse_checks/")
-    storage.delete_object.assert_awaited_once_with(key)
 
 
 def test_release_rejects_self_consistent_bundle_with_wrong_external_digest(tmp_path, monkeypatch):
@@ -207,6 +216,47 @@ def test_mcp_activation_checks_stage_and_restores_last_release(tmp_path, monkeyp
         assert started == [new, old] and current.resolve() == old
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quota_store", ["", "redis://quotas.example.test/0"], ids=["local", "shared"])
+async def test_preflight_boots_the_release_and_checks_only_a_configured_quota_store(
+    monkeypatch, tmp_path, quota_store
+):
+    settings = Settings(
+        environment="production",
+        jwt_secret="a" * 48,
+        refresh_secret="b" * 48,
+        metrics_token="m" * 48,
+        local_directory=tmp_path,
+        warehouse_database=str(tmp_path / "warehouse.duckdb"),
+        warehouse_memory_limit="1GB",
+        rate_limit_url=quota_store,
+    )
+    quotas = AsyncMock()
+    monkeypatch.setattr("scripts.check_quotas.verify_quotas", quotas)
+    await verify_release.preflight(settings)
+    assert quotas.await_count == bool(quota_store)
+    # Development serves the API schema, which a release must not.
+    with pytest.raises(RuntimeError, match="schema"):
+        await verify_release.preflight(replace(settings, environment="development"))
+
+    def unready(value):
+        app = create_app(value)
+        app.state.logs.ready = AsyncMock(return_value=False)
+        return app
+
+    monkeypatch.setattr(verify_release, "create_app", unready)
+    with pytest.raises(RuntimeError, match="Expected 200, received 503"):
+        await verify_release.preflight(settings)
+    assert quotas.await_count == bool(quota_store)
+
+
+def test_service_unit_starts_the_production_factory():
+    unit = (Path(__file__).resolve().parents[1] / "deploy" / "warehouse.service").read_text()
+    (target,) = re.findall(r"^ExecStart=.* --factory (\S+) ", unit, re.MULTILINE)
+    module, name = target.split(":")
+    assert getattr(import_module(module), name) is production.production_app
+
+
 def test_mcp_service_runs_the_managed_release():
     unit = (Path(__file__).resolve().parents[1] / "deploy" / "warehouse-mcp.service").read_text()
     assert "ExecStart=/srv/warehouse-mcp/current/bin/python -I -m mcp_server\n" in unit
@@ -226,10 +276,11 @@ def test_running_service_must_be_active_after_check(tmp_path, monkeypatch):
 @pytest.mark.asyncio
 async def test_ready_exposes_boot_identity_only_to_authorized_checks(monkeypatch, tmp_path):
     settings = Settings(metrics_token="m" * 40, local_directory=tmp_path)
-    monkeypatch.setattr(verify_release, "production_settings", lambda: settings)
+    monkeypatch.setattr(production, "production_settings", lambda: settings)
+    monkeypatch.setattr(production, "installed_digest", lambda: "a" * 64)
     monkeypatch.setattr(verify_release, "installed_digest", lambda: "a" * 64)
     monkeypatch.setenv("WAREHOUSE_STAGE", "staging")
-    app = verify_release.production_app()
+    app = production.production_app()
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client,
@@ -256,8 +307,6 @@ async def test_missing_identity_stops_staging_before_credentials_or_writes(monke
     monkeypatch.setenv("WAREHOUSE_STAGE", "staging")
     monkeypatch.setenv("WAREHOUSE_INGRESS_URL", "https://ingress.example.test/app")
     monkeypatch.delenv("STAGING_BASE_URL", raising=False)
-    monkeypatch.setenv("STAGING_ADMIN_TOKEN", "administrator")
-    monkeypatch.setenv("STAGING_USER_TOKEN", "regular-user")
     monkeypatch.setattr(verify_release, "installed_digest", lambda: "a" * 64)
     requests = []
 
@@ -275,10 +324,43 @@ async def test_missing_identity_stops_staging_before_credentials_or_writes(monke
         await verify_release.staging(settings)
     assert [(r.method, r.url.path) for r in requests] == [("GET", "/app/ready")]
     assert requests[0].headers["authorization"] == f"Bearer {settings.metrics_token}"
-    for load, concurrency in [(81, 1), (8, 5), (2, 0)]:
-        with pytest.raises(ValueError):
-            await verify_release.staging(settings, load=load, concurrency=concurrency)
-    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("anonymous_read", [401, 200], ids=["refused", "open"])
+async def test_staging_smoke_requires_sign_in_for_the_release(monkeypatch, tmp_path, anonymous_read):
+    settings = Settings(metrics_token="m" * 40, local_directory=tmp_path)
+    monkeypatch.setenv("WAREHOUSE_STAGE", "staging")
+    monkeypatch.setenv("WAREHOUSE_INGRESS_URL", "https://ingress.example.test/app")
+    monkeypatch.delenv("STAGING_BASE_URL", raising=False)
+    monkeypatch.setattr(verify_release, "installed_digest", lambda: "a" * 64)
+    requests = []
+
+    def handler(request):
+        requests.append((request.method, request.url.path, request.headers.get("authorization")))
+        if request.url.path == "/app/ready":
+            return httpx.Response(
+                200, headers={"X-Warehouse-Stage": "staging", "X-Warehouse-Release": "a" * 64}
+            )
+        return httpx.Response(200 if request.url.path == "/app/health" else anonymous_read)
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        verify_release.httpx,
+        "AsyncClient",
+        lambda **kwargs: client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    if anonymous_read == 401:
+        await verify_release.staging(settings)
+    else:
+        with pytest.raises(RuntimeError, match="Expected 401, received 200"):
+            await verify_release.staging(settings)
+    # Only the identity check carries a credential.
+    assert requests == [
+        ("GET", "/app/ready", f"Bearer {settings.metrics_token}"),
+        ("GET", "/app/health", None),
+        ("GET", f"/app{APIDefinition.RELEASE_FETCH.url}", None),
+    ]
 
 
 @pytest.mark.asyncio

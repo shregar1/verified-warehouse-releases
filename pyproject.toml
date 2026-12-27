@@ -43,13 +43,17 @@ dev = ["pytest==9.2.0", "pytest-asyncio==1.5.0", "ruff==0.17.8"]
 warehouse-api = "main:run"
 warehouse-simulate = "scripts.simulation.__main__:main"
 warehouse-agent-key = "scripts.agent_key:main"
+warehouse-token = "scripts.token:main"
+warehouse-init = "scripts.init:main"
+warehouse-demo = "scripts.demo:main"
 
 [tool.setuptools.package-data]
 mcp_server = ["templates/*.html"]
 migrations = ["*.sql"]
+"migrations.warehouse" = ["*.sql"]
 
 [tool.setuptools]
-py-modules = ["application", "main", "startup"]
+py-modules = ["application", "main", "production", "startup"]
 
 [tool.setuptools.packages.find]
 include = ["abstractions*", "agents*", "configurations*", "constants*", "controllers*", "decorators*", "dependencies*", "dtos*", "exceptions*", "factories*", "mcp_server*", "middlewares*", "migrations*", "models*", "scripts*", "orchestrator*", "repositories*", "services*", "utilities*"]

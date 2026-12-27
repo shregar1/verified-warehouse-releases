@@ -1,5 +1,6 @@
 """The contracts that the warehouse layers share: registry entries, API constants, DTOs, the row
-values of a product read, exceptions and the agent configuration."""
+values of a product read, exceptions and the agent configuration. Then the guards of the running
+application: its OpenAPI contract, sign-in, error envelope, production settings and simulation."""
 
 import copy
 import json
@@ -16,9 +17,14 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from abstractions.configuration import ConfigurationLayer
 from abstractions.exception import ExceptionLayer
+from application import create_app
+from configurations.runtime import Settings
+from configurations.store import config_store
 from constants.api.agent_access import APIAgentAccess
 from constants.api.agent_action import AgentAction
+from constants.api.definition import APIS, APIDefinition
 from constants.api.definition.responses import APIResponses
 from constants.api.description import APIDescription
 from constants.api.operation_key import APIOperationKey
@@ -47,6 +53,7 @@ from constants.warehouse import (
     Squad,
     WarehouseLimit,
 )
+from dependencies.service import ServiceDependency
 from dtos.agent.warehouse.audit import AuditResultDTO, AuditTaskDTO
 from dtos.agent.warehouse.build import BuildResultDTO, BuildTaskDTO
 from dtos.agent.warehouse.certify import CertifyTaskDTO
@@ -79,6 +86,8 @@ from dtos.warehouse.source import SourceDTO
 from exceptions.app.abstraction import IAppException
 from exceptions.app.warehouse import IWarehouseException, errors
 from middlewares.request.payload_size import PayloadSizeMiddleware
+from scripts.simulation import __main__ as simulation
+from utilities.request.context import get_request_context
 from utilities.request.response import handle_exception, handle_validation_error
 
 RELEASE = "0123456789abcdef" * 2
@@ -227,6 +236,21 @@ def test_bodies_of_run_requests_are_small():
         )
 
 
+def size_limited(path, size) -> tuple[FastAPI, list[int]]:
+    """A route behind the size limits of one definition. It lists the length of every body it got."""
+    app = FastAPI()
+    received = []
+
+    @app.post(path.url)
+    async def take(request: Request):
+        received.append(len(await request.body()))
+
+    # The size of a definition reaches the middleware as a rule for its method and path.
+    rule = APIDTO.model_construct(method="POST", path=path, size=size)
+    app.add_middleware(PayloadSizeMiddleware, rules=[rule])
+    return app, received
+
+
 @pytest.mark.parametrize(
     "content_type",
     [
@@ -246,22 +270,76 @@ def test_bodies_of_run_requests_are_small():
     ],
 )
 def test_no_content_type_takes_a_run_request_past_its_body_limit(path, size, limit, content_type):
-    app = FastAPI()
-    received = []
-
-    @app.post(path.url)
-    async def take(request: Request):
-        received.append(len(await request.body()))
-
-    # The size of a definition reaches the middleware as a rule for its method and path.
-    rule = APIDTO.model_construct(method="POST", path=path, size=size)
-    app.add_middleware(PayloadSizeMiddleware, rules=[rule])
+    app, received = size_limited(path, size)
     headers = {"content-type": content_type}
     with TestClient(app) as client:
         assert client.post(path.url, content=b"x" * limit, headers=headers).status_code == 200
         assert client.post(path.url, content=b"x" * (limit + 1), headers=headers).status_code == 413
     # The application never saw the larger one.
     assert received == [limit]
+
+
+@pytest.mark.parametrize(
+    ("path", "size"),
+    [
+        (APIPath.RUN_CREATE, APISize.RUN_CREATE),
+        (APIPath.ADMIN_MAINTENANCE_CREATE, APISize.MAINTENANCE_CREATE),
+    ],
+    ids=["run", "maintenance"],
+)
+def test_a_run_request_takes_no_file(path, size):
+    app, received = size_limited(path, size)
+    with TestClient(app) as client:
+        refused = client.post(path.url, files={"file": ("a.txt", b"x")})
+        assert refused.status_code == 413, refused.text
+        assert refused.json()["responseKey"] == "TOO_MANY_FILES"
+        assert received == []
+        # A form without a file is within the limits. A part without a file name is a text field.
+        assert client.post(path.url, files={"note": (None, "x")}).status_code == 200
+
+
+# From one to two files of 2 to 4 bytes each, and text fields of at most 4 bytes.
+SMALL_FORM = PayloadSizeDTO(min_files=1, max_files=2, min_file_bytes=2, max_file_bytes=4, max_field_bytes=4)
+
+
+def part(name: str, content: bytes, filename: str | None = "a.txt") -> tuple:
+    return name, (filename, content)
+
+
+@pytest.mark.parametrize(
+    ("parts", "status", "message"),
+    [
+        ([part("a", b"12"), part("note", b"1234", None)], 200, None),
+        ([part("a", b"1234"), part("b", b"1234")], 200, None),
+        ([part("a", b"12"), part("b", b"12"), part("c", b"12")], 413, "Upload no more than 2 file(s)"),
+        ([part("note", b"x", None)], 400, "Upload at least 1 file(s)"),
+        ([part("a", b"12345")], 413, "Each file cannot be more than 4 bytes"),
+        ([part("a", b"1")], 400, "Each file must be at least 2 bytes"),
+        (
+            [part("a", b"12"), part("note", b"12345", None)],
+            413,
+            "Each form field cannot be more than 4 bytes",
+        ),
+    ],
+    ids=[
+        "within",
+        "at-the-maximums",
+        "too-many-files",
+        "too-few-files",
+        "file-too-large",
+        "file-too-small",
+        "field-too-large",
+    ],
+)
+def test_every_part_of_a_form_is_held_to_the_limits(parts, status, message):
+    app, received = size_limited(APIPath.RUN_CREATE, SMALL_FORM)
+    with TestClient(app) as client:
+        response = client.post(APIPath.RUN_CREATE.url, files=parts)
+    assert response.status_code == status, response.text
+    # A refused form never reaches the application.
+    assert bool(received) == (status == 200)
+    if message:
+        assert response.json()["responseMessage"] == message
 
 
 @pytest.mark.parametrize(
@@ -1024,3 +1102,157 @@ def test_builders_and_the_analyst_may_have_keys():
         mcp_key_hash="f" * 64, agents={agent: credential(n) for n, agent in enumerate(external)}
     )
     assert set(configured.agents) == set(external)
+
+
+@pytest.fixture
+def admin_client(tmp_path):
+    # No warehouse is opened, so a permitted caller is answered 503 WAREHOUSE_UNAVAILABLE.
+    app = create_app(Settings(local_directory=tmp_path), open_warehouse=False)
+    with TestClient(app) as client:
+        token = app.state.jwt.create_access_token("admin", user_type_code="ADMIN")
+        client.headers.update({"authorization": f"Bearer {token}"})
+        yield client
+
+
+def test_contract(admin_client):
+    schema = admin_client.get("/openapi.json").json()
+    operations = [op["operationId"] for path in schema["paths"].values() for op in path.values()]
+    assert APIDefinition.RELEASE_FETCH in APIS
+    for api in APIS:
+        assert operations.count(api.operation_id) == 1
+        operation = schema["paths"][api.url][api.method.lower()]
+        assert operation["security"]
+        for status, response in operation["responses"].items():
+            example = response["content"]["application/json"]["example"]
+            (api.response_model if status == str(api.status_code) else Envelope[dict]).model_validate(example)
+    # The release is read without a body or parameters.
+    release = schema["paths"][APIDefinition.RELEASE_FETCH.url]["get"]
+    assert "requestBody" not in release and not release.get("parameters")
+
+
+@pytest.mark.parametrize(
+    ("role", "expected"),
+    [(None, 401), ("USER", 403), ("", 403), ("ADMIN", 503), ("ENGINEER", 503), ("ANALYST", 503)],
+)
+def test_identity(admin_client, role, expected):
+    admin_client.headers.pop("authorization")
+    if role is not None:
+        token = admin_client.app.state.jwt.create_access_token("user", user_type_code=role)
+        admin_client.headers.update({"authorization": f"Bearer {token}"})
+    response = admin_client.get(APIDefinition.RELEASE_FETCH.url)
+    assert response.status_code == expected, response.text
+    if expected == 401:
+        assert response.headers["www-authenticate"] == "Bearer"
+    # Only a permitted caller reaches the operation.
+    assert (response.json()["responseKey"] == "WAREHOUSE_UNAVAILABLE") == (expected == 503)
+
+
+def test_wrong_token_type(admin_client):
+    token = admin_client.app.state.jwt.create_refresh_token("admin", user_type_code="ADMIN")
+    headers = {"authorization": f"Bearer {token}"}
+    assert admin_client.get(APIDefinition.RELEASE_FETCH.url, headers=headers).status_code == 401
+
+
+def test_the_token_says_whose_request_it_is(admin_client):
+    # A repository narrows personal rows to the user and tenant in the request context, and narrows
+    # nothing when no user is there.
+    @admin_client.app.get("/probe")
+    async def probe():
+        return [get_request_context("user_urn"), get_request_context("tenant_urn")]
+
+    token = admin_client.app.state.jwt.create_access_token("owner", user_type_code="ADMIN", tenant_urn="t")
+    response = admin_client.get("/probe", headers={"authorization": f"Bearer {token}"})
+    assert response.json() == ["owner", "t"], response.text
+
+
+def test_the_application_holds_a_request_to_the_size_limits(monkeypatch, tmp_path):
+    monkeypatch.setenv("PAYLOAD_MAX_BODY_BYTES", "4")
+    app = create_app(Settings(local_directory=tmp_path), open_warehouse=False)
+    url = APIDefinition.RELEASE_FETCH.url
+    with TestClient(app) as client:
+        # A body at the limit reaches sign-in. A larger one is refused before that.
+        assert client.post(url, content=b"x" * 4).status_code == 401
+        refused = client.post(url, content=b"x" * 5)
+        assert refused.status_code == 413, refused.text
+        assert refused.json()["responseKey"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_error_envelope(admin_client):
+    # The operation takes no input, so a route with a path parameter stands in for the 422.
+    @admin_client.app.get("/probe/{urn}")
+    async def probe(urn: UUID):
+        return urn
+
+    url = APIDefinition.RELEASE_FETCH.url
+    admin_client.headers["x-request-id"] = "sample-id"
+    for response, status in [
+        (admin_client.get("/probe/invalid"), 422),
+        (admin_client.get("/missing"), 404),
+        (admin_client.post(url), 405),
+        (admin_client.get(url), 503),
+    ]:
+        assert response.status_code == status, response.text
+        assert Envelope[dict].model_validate(response.json()).status == "FAILED"
+        assert response.json()["transactionUrn"] == response.headers["x-transaction-urn"]
+        assert response.json()["referenceUrn"] == response.headers["x-reference-urn"] == "sample-id"
+        if status == 405:
+            assert "GET" in response.headers["allow"]
+        if status == 422:
+            assert response.json()["errors"][0]["field"] == "path.urn"
+
+
+def test_an_answer_carries_the_urns_of_its_request(admin_client):
+    # Nothing opens a warehouse yet, so a stand-in service gives the operation something to answer with.
+    class Published:
+        async def run(self, request):
+            return ReleaseFetchResponseDTO(id=RELEASE, sequence=1, published_at=NOW, artifacts={})
+
+    admin_client.app.dependency_overrides[ServiceDependency(Service.RELEASE_FETCH)] = Published
+    response = admin_client.get(APIDefinition.RELEASE_FETCH.url, headers={"x-request-id": "sample-id"})
+    assert response.status_code == 200, response.text
+    body = APIDefinition.RELEASE_FETCH.response_model.model_validate(response.json())
+    assert body.reference_urn == response.headers["x-reference-urn"] == "sample-id"
+    assert body.transaction_urn == response.headers["x-transaction-urn"] != "sample-id"
+    assert (body.status, body.response_key) == ("SUCCESS", "RELEASE_FETCH_SUCCESS")
+    assert body.data.id == RELEASE
+
+
+def test_production_requires_settings(tmp_path):
+    with pytest.raises(ValueError, match="JWT_SECRET"):
+        Settings(environment="production")
+    with pytest.raises(ValueError, match="separate"):
+        Settings(environment="production", jwt_secret="x" * 48, refresh_secret="x" * 48)
+    # Neither PostgreSQL nor a shared Redis is needed.
+    Settings(
+        environment="production",
+        jwt_secret="x" * 48,
+        refresh_secret="y" * 48,
+        local_directory=tmp_path,
+        warehouse_database=tmp_path / "warehouse.duckdb",
+        warehouse_memory_limit="8GB",
+    )
+
+
+def test_missing_journeys(monkeypatch):
+    monkeypatch.setattr(simulation, "JOURNEYS", ())
+    assert simulation.Simulation().run(strict=True) == 1
+
+
+def test_strict_mode_fails_on_an_operation_without_a_journey(monkeypatch, capsys):
+    uncovered = APIDefinition.RELEASE_FETCH.model_copy(update={"operation_id": "uncovered"})
+    monkeypatch.setattr("scripts.simulation.runner.APIS", (*APIS, uncovered))
+    # Without strict mode it is only reported.
+    assert simulation.Simulation().run() == 0
+    assert simulation.Simulation().run(strict=True) == 1
+    assert "Missing sample for uncovered" in capsys.readouterr().out
+
+
+def test_no_live_configuration(monkeypatch):
+    for key in ("MONGO_URL", "DATABASE_URL", "STORAGE_BUCKET", "REDIS_URL", "RATE_LIMIT_REDIS_URL"):
+        monkeypatch.setenv(key, "invalid")
+    monkeypatch.setenv("WAREHOUSE_CONFIG_DIR", "/nonexistent")
+    # As in a fresh process: no configuration that was read earlier may be reused.
+    monkeypatch.setattr(ConfigurationLayer, "_instances", {})
+    monkeypatch.setattr(config_store, "_entries", None)
+    monkeypatch.setattr(config_store, "_files", {})
+    assert simulation.Simulation().run(strict=True) == 0

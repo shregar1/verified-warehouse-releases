@@ -14,8 +14,8 @@ from controllers.abstraction import IController
 from dependencies.orchestrator import OrchestratorDependency
 from dependencies.service import ServiceDependency
 from dependencies.utility import UtilityDependency
-from orchestrator.api.v1.upload import UploadOrchestrator
-from services.upload import UploadService
+from orchestrator.api.v1.release_fetch import ReleaseFetchOrchestrator
+from services.release_fetch import ReleaseFetchService
 from utilities.cache.redis import RedisUtility
 from utilities.security.blacklist import BlacklistUtility
 from utilities.security.jwt import JWTUtility
@@ -26,7 +26,7 @@ async def test_controller_constructor_resolves_nested_overrides_once_per_request
     app = FastAPI()
     events = []
     controllers = []
-    upload_dependency = Depends(OrchestratorDependency(Orchestrator.UPLOAD))
+    release_dependency = Depends(OrchestratorDependency(Orchestrator.RELEASE_FETCH))
 
     async def request_name(request: Request):
         return request.headers["x-request-id"]
@@ -34,25 +34,25 @@ async def test_controller_constructor_resolves_nested_overrides_once_per_request
     async def scoped_service(name: Annotated[str, Depends(request_name)]):
         events.append(("opened", name))
         try:
-            yield UploadService(storage=object(), records=object())
+            yield ReleaseFetchService()
         finally:
             events.append(("closed", name))
 
     class Probe(IController):
         path = "/probe"
 
-        def __init__(self, upload: UploadOrchestrator = upload_dependency):
+        def __init__(self, release_fetch: ReleaseFetchOrchestrator = release_dependency):
             super().__init__()
-            self.upload = upload
+            self.release_fetch = release_fetch
             controllers.append(self)
 
         async def handle(
             self,
             request: Request,
-            service: Annotated[UploadService, Depends(ServiceDependency(Service.UPLOAD))],
+            service: Annotated[ReleaseFetchService, Depends(ServiceDependency(Service.RELEASE_FETCH))],
         ):
             name = request.headers["x-request-id"]
-            assert self.upload.service is service
+            assert self.release_fetch.service is service
             events.append(("handled", name))
             if name == "failure":
                 raise RuntimeError("simulated handler failure")
@@ -66,7 +66,7 @@ async def test_controller_constructor_resolves_nested_overrides_once_per_request
     Probe.register(router)
     app.include_router(router)
     # Override with a new equivalent key after registration, as a consuming app would.
-    app.dependency_overrides[ServiceDependency(Service.UPLOAD)] = scoped_service
+    app.dependency_overrides[ServiceDependency(Service.RELEASE_FETCH)] = scoped_service
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         first = await client.get("/probe", headers={"x-request-id": "first"})
         assert first.json() == {"name": "first"}
@@ -78,8 +78,8 @@ async def test_controller_constructor_resolves_nested_overrides_once_per_request
     ]
     first, second = controllers
     assert first is not second
-    assert first.upload is not second.upload
-    assert first.upload.service is not second.upload.service
+    assert first.release_fetch is not second.release_fetch
+    assert first.release_fetch.service is not second.release_fetch.service
 
 
 @pytest.mark.asyncio

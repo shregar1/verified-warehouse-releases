@@ -1,9 +1,9 @@
 import asyncio
 import secrets
 import threading
+from importlib.util import find_spec, module_from_spec
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from unittest.mock import Mock
 
 import jwt
 import pytest
@@ -12,9 +12,8 @@ from fastapi.testclient import TestClient
 from application import create_app
 from configurations.runtime import Settings
 from constants.api.definition import APIDefinition
+from constants.layer.agent import Agent
 from dtos.configuration.auth.agent import AgentConfigurationDTO
-from exceptions.http import BadInputException
-from utilities.document.scanner import DocumentScanner, ScanUnavailable
 from utilities.security.jwt import JWTUtility
 from utilities.security.key import KeyUtility
 from utilities.storage.s3 import S3StorageUtility
@@ -44,8 +43,6 @@ def test_rotate_signing_keys():
             jwt_secret="a" * 40,
             refresh_secret="b" * 40,
             previous_secret="b" * 40,
-            database_url="postgresql://localhost/test",
-            bucket="private",
         )
 
 
@@ -79,6 +76,23 @@ async def test_s3_probe_single_flight_after_timeouts():
     await store.close()
 
 
+WAREHOUSE_COUNTERS = (
+    "runs_started",
+    "runs_published",
+    "runs_unchanged",
+    "runs_failed",
+    "run_conflicts",
+    "contract_failures",
+    "stale_publications",
+    "tables_pruned",
+    "backups",
+    "maintenance_failures",
+    "integrity_failures",
+    "read_rejections",
+    "fence_failures",
+)
+
+
 def test_metrics_are_private_and_aggregate(tmp_path):
     token = secrets.token_urlsafe(40)
     app = create_app(Settings(local_directory=tmp_path, metrics_token=token))
@@ -90,89 +104,78 @@ def test_metrics_are_private_and_aggregate(tmp_path):
         assert result.status_code == 200 and token not in result.text
         assert 'warehouse_http_request_duration_seconds_bucket{le="+Inf"}' in result.text
         assert "warehouse_http_2xx_total" in result.text
-        assert "warehouse_upload_uncertain_commits_total" in result.text
+        for name in WAREHOUSE_COUNTERS:
+            assert f"\nwarehouse_{name}_total " in result.text, name
 
 
-@pytest.mark.asyncio
-async def test_scanner_protocol(tmp_path, monkeypatch):
-    scanner = DocumentScanner(tmp_path / "socket")
-    writer = Mock(drain=AsyncMock(), wait_closed=AsyncMock())
-    reader = AsyncMock()
-    reader.readuntil.side_effect = [
-        b"PONG\0",
-        b"stream: OK\0",
-        b"stream: rejected FOUND\0",
-        b"stream: ERROR\0",
-        TimeoutError(),
-    ]
-    monkeypatch.setattr(asyncio, "open_unix_connection", AsyncMock(return_value=(reader, writer)))
-    assert await scanner.ready()
-    await scanner.scan(b"hello")
-    assert (
-        b"".join(bytes(call.args[0]) for call in writer.write.call_args_list)
-        == b"zPING\0zINSTREAM\0\0\0\0\x05hello\0\0\0\0"
+def test_warehouse_counters_start_at_zero():
+    # A second copy of the module: the counters of this process may already have counted.
+    spec = find_spec("utilities.metrics")
+    fresh = module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    # A counter is exposed before anything counts it, so a rate starts at zero.
+    assert {name: fresh._COUNTERS.get(name) for name in WAREHOUSE_COUNTERS} == dict.fromkeys(
+        WAREHOUSE_COUNTERS, 0
     )
-    with pytest.raises(BadInputException):
-        await scanner.scan(b"rejected")
-    for _ in range(2):
-        with pytest.raises(ScanUnavailable):
-            await scanner.scan(b"file")
-    assert writer.close.call_count == 5
+    assert not [name for name in fresh._COUNTERS if name.startswith(("upload_", "scanner_"))]
 
 
-def test_no_unscanned_writes(tmp_path):
-    app = create_app(Settings(local_directory=tmp_path, scanner_socket=tmp_path / "clamd"))
-    app.state.scanner = AsyncMock()
-    app.state.scanner.ready.return_value = False
-    app.state.scanner.scan.side_effect = [ScanUnavailable("offline"), BadInputException("blocked")]
-    with TestClient(app) as client:
-        assert client.get("/ready").status_code == 503
-        for status in (503, 400):
-            result = client.post(
-                APIDefinition.DOCUMENT_UPLOAD.url.format(urn=uuid4()),
-                headers=auth(app),
-                files={"file": ("one.txt", b"hello")},
-            )
-            assert result.status_code == status, result.text
-        assert not list(tmp_path.glob("*.bin"))
-
-
-def test_optional_metadata_enforces_owner_tenant_and_agent(tmp_path, monkeypatch):
-    agent = "DOCUMENT_READER"
+def agent_app(tmp_path, agent_key, mcp_key, *, read=True, tags=("RELEASE",)):
+    """The application with one configured agent: the analyst."""
     keys = KeyUtility()
-    first, second = keys.generate(), keys.generate()
     config = AgentConfigurationDTO.model_validate(
         {
-            "mcp_key_hash": keys.hash(second),
+            "mcp_key_hash": keys.hash(mcp_key),
             "agents": {
-                agent: {
-                    "key_hash": keys.hash(first),
-                    "access": {"read": True, "write": False, "delete": False},
-                    "tags": ["DOCUMENT"],
+                Agent.ANALYST: {
+                    "key_hash": keys.hash(agent_key),
+                    "access": {"read": read, "write": True, "delete": True},
+                    "tags": list(tags),
                 }
             },
         }
     )
-    monkeypatch.setattr(
-        "middlewares.access.agent.AgentConfiguration.get_instance", lambda: SimpleNamespace(config=config)
+    return create_app(
+        Settings(local_directory=tmp_path),
+        agent_configuration=SimpleNamespace(config=config),
+        open_warehouse=False,
     )
-    app = create_app(Settings(local_directory=tmp_path, document_read=True))
+
+
+def test_agent_reads_need_the_agents_keys_and_the_token_marked_for_it(tmp_path):
+    keys = KeyUtility()
+    agent_key, mcp_key = keys.generate(), keys.generate()
+    app = agent_app(tmp_path, agent_key, mcp_key)
+    url = APIDefinition.RELEASE_FETCH.url
+    headers = {"x-agent": Agent.ANALYST, "x-agent-key": agent_key, "x-mcp-key": mcp_key}
     with TestClient(app) as client:
-        owner = auth(app, tenant_urn="t")
-        upload = APIDefinition.DOCUMENT_UPLOAD.url.format(urn=uuid4())
-        url = upload.removesuffix("/upload")
-        assert client.post(upload, headers=owner, files={"file": ("one.txt", b"hello")}).status_code == 201
-        for headers in (auth(app, "other", tenant_urn="t"), auth(app), auth(app, tenant_urn="different")):
-            assert client.get(url, headers=headers).status_code == 404
-        assert client.get(url, headers=auth(app, role="USER", tenant_urn="t")).status_code == 403
-        assert client.get(url, headers=owner).status_code == 200
-        tool = {
-            **auth(app, tenant_urn="t", agent=agent),
-            "x-agent": agent,
-            "x-agent-key": first,
-            "x-mcp-key": second,
+        person = auth(app, role="ANALYST")
+        marked = auth(app, role="ANALYST", agent=Agent.ANALYST)
+        # A permitted caller is answered 503: no warehouse is open.
+        assert client.get(url, headers=person).status_code == 503
+        assert client.get(url, headers={**marked, **headers}).status_code == 503
+        # A marked token is nothing without the keys, or with a wrong one.
+        assert client.get(url, headers=marked).status_code == 403
+        for name in ("x-agent-key", "x-mcp-key"):
+            wrong = {**marked, **headers, name: keys.generate()}
+            assert client.get(url, headers=wrong).status_code == 403
+        # A person's own token does not become the agent's by adding the keys.
+        assert client.get(url, headers={**person, **headers}).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "grant", [{"read": False}, {"tags": ("PRODUCT",)}], ids=["no-read-access", "other-area"]
+)
+def test_agent_reads_need_its_grant(tmp_path, grant):
+    keys = KeyUtility()
+    agent_key, mcp_key = keys.generate(), keys.generate()
+    app = agent_app(tmp_path, agent_key, mcp_key, **grant)
+    with TestClient(app) as client:
+        headers = {
+            **auth(app, role="ANALYST", agent=Agent.ANALYST),
+            "x-agent": Agent.ANALYST,
+            "x-agent-key": agent_key,
+            "x-mcp-key": mcp_key,
         }
-        response = client.get(url, headers=tool)
-        assert response.status_code == 200, response.text
-        assert response.json()["data"]["size_bytes"] == 5 and "storage_key" not in response.text
-        assert client.post(upload, headers=tool, files={"file": ("two.txt", b"hello")}).status_code == 403
+        response = client.get(APIDefinition.RELEASE_FETCH.url, headers=headers)
+    assert response.status_code == 403, response.text

@@ -13,7 +13,6 @@ from middlewares.request import (
     PathMiddleware,
     PayloadSizeMiddleware,
     RequestContextMiddleware,
-    UploadConcurrencyMiddleware,
 )
 from middlewares.response import (
     CompressionMiddleware,
@@ -53,7 +52,6 @@ __all__ = [
     "SecurityHeadersMiddleware",
     "StaffAccessLogMiddleware",
     "TransactionLogMiddleware",
-    "UploadConcurrencyMiddleware",
     "WebSocketContextMiddleware",
     "WebSocketExceptionMiddleware",
     "WebSocketMessageMiddleware",

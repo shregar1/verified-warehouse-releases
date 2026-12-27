@@ -20,5 +20,4 @@ configs/**/*.json
 
 # Warehouse databases
 .demo/
-*.duckdb
-*.duckdb.wal
+*.duckdb*
