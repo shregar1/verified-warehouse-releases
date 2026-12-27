@@ -103,7 +103,7 @@ Every warehouse operation MUST require a valid access token of a permitted user 
 
 #### Scenario: Oversized body
 - **WHEN** an unauthorized caller sends a run request with a body over the limit
-- **THEN** the API answers 401 or 403 without reading the body
+- **THEN** the API answers 413, 401 or 403 without reading the body
 
 ### Requirement: Maintenance over HTTP
 An administrator SHALL be able to start pruning, a backup or an integrity check as a run, and no agent SHALL be able to.

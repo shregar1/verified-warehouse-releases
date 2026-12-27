@@ -68,6 +68,10 @@ Pruning, backup and integrity checks SHALL run inside the coordinator process, o
 - **WHEN** the active release names an artifact without a table or without matching evidence
 - **THEN** the integrity run fails, an alert fires, and reads keep being served
 
+#### Scenario: Published data has changed
+- **WHEN** the rows of a published artifact no longer give the row count and fingerprint recorded in its evidence
+- **THEN** the integrity run fails, an alert fires, and reads keep being served
+
 ### Requirement: Catalog migrations
 The catalog SHALL be created and upgraded by numbered, checksummed scripts, and the coordinator MUST refuse to open a catalog it is not compatible with.
 

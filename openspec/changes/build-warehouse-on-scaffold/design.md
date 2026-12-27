@@ -515,7 +515,7 @@ Entry points load only an explicit or current-directory `.env`. The bare `load_d
 
 - *Prune*: section 4.5.
 - *Backup*, file targets only, MAINTENANCE lane: `ATTACH '<dir>/warehouse-<stamp>.duckdb.partial' AS backup_target`, `COPY FROM DATABASE <current> TO backup_target`, `DETACH backup_target`. Then a child process (`python -I -m scripts.verify_backup`) opens the copy read-only and runs the integrity queries, the copy is renamed, and copies beyond `WAREHOUSE_BACKUP_KEEP` are removed. Measured with a reader open and under lock-down (`LA/l03.out`, part E). On `md:` the run fails `BACKUP_FAILED`.
-- *Integrity*, `VerifierAgent.run(AuditTaskDTO)`: the pointer joins a release; every artifact of the active manifest has its table, row, evidence and matching inputs; identifiers match their patterns; no table named like an artifact lacks a catalog row. A fault fails the run and raises an alert. Readiness is unaffected.
+- *Integrity*, `VerifierAgent.run(AuditTaskDTO)`: the pointer joins a release; every artifact of the active manifest has its table, row, evidence and matching inputs; identifiers match their patterns; no table named like an artifact lacks a catalog row; and the row count and fingerprint of every artifact table, recomputed with the expression `certify` uses, equal those in its evidence. A fault fails the run and raises an alert. Readiness is unaffected.
 
 **Engine settings**: `threads` and `memory_limit`; in production on a file also `allowed_directories` (database, backup and temp directories), `enable_external_access = false` and `lock_configuration = true` (`LA/l03.out`, part G). The TPC-H extension is loaded only inside source generation.
 

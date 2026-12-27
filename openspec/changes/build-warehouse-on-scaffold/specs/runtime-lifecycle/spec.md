@@ -1,5 +1,12 @@
 ## MODIFIED Requirements
 
+### Requirement: Test operational quotas
+Every supported production entry point MUST enforce release policy, and preflight MUST demonstrate shared quota enforcement when a shared quota store is configured.
+
+#### Scenario: Limited Redis permissions
+- **WHEN** a configured quota service can run a constant script but cannot charge a budget
+- **THEN** preflight fails even if worker-local limits are available
+
 ### Requirement: Writable dependencies
 The service SHALL verify write permission on the access-log database when one is configured and SHALL bound every readiness probe, the warehouse probe included.
 
