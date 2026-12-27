@@ -35,12 +35,12 @@ class ConfigStore:
 
     @staticmethod
     def directory() -> Path:
-        external = first_env("LATTICE_CONFIG_DIR")
+        external = first_env("WAREHOUSE_CONFIG_DIR")
         if not external:
             return ROOT / FOLDER
         root = Path(external).expanduser().resolve()
         if not root.is_dir():
-            raise RuntimeError("LATTICE_CONFIG_DIR must point to an existing directory")
+            raise RuntimeError("WAREHOUSE_CONFIG_DIR must point to an existing directory")
         return root
 
     @staticmethod

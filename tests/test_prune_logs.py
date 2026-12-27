@@ -17,7 +17,9 @@ async def test_prune_rejects_other_tables_and_empty_retention(table, days):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(not os.getenv("LATTICE_TEST_DATABASE_URL"), reason="No disposable PostgreSQL configured")
+@pytest.mark.skipif(
+    not os.getenv("WAREHOUSE_TEST_DATABASE_URL"), reason="No disposable PostgreSQL configured"
+)
 async def test_prune_removes_only_expired_rows_in_batches():
     async with disposable_databases(1) as (database,):
         await migrate(database)

@@ -1,0 +1,16 @@
+[Unit]
+Description=Report unresolved document uploads
+
+[Service]
+Type=oneshot
+User=warehouse
+Group=warehouse
+StateDirectory=warehouse-metrics/reconcile
+StateDirectoryMode=0755
+ExecStopPost=/srv/warehouse/current/bin/python -I -m scripts.timer_metrics reconcile
+EnvironmentFile=/etc/warehouse/reconcile.env
+ExecStart=/srv/warehouse/current/bin/python -I -m scripts.reconcile_uploads
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true

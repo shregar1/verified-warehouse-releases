@@ -35,7 +35,7 @@ async def require_binding(
 ) -> None:
     identity = storage_identity(bucket, endpoint_url)
     match = await database.fetch_one(
-        text("""SELECT 1 FROM public.lattice_storage
+        text("""SELECT 1 FROM public.warehouse_storage
                 WHERE singleton AND database_name = current_database()
                 AND bucket = :bucket AND endpoint = :endpoint""").bindparams(**identity)
     )
@@ -49,7 +49,7 @@ async def bind_storage(
     """Provision once. Concurrent or repeated calls can only confirm the same identity."""
     async with database.transaction() as connection:
         await connection.execute(
-            text("""INSERT INTO public.lattice_storage (bucket, endpoint)
+            text("""INSERT INTO public.warehouse_storage (bucket, endpoint)
                     VALUES (:bucket, :endpoint) ON CONFLICT DO NOTHING"""),
             storage_identity(bucket, endpoint_url),
         )

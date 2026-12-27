@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lattice-release
+  group: warehouse-release
   cancel-in-progress: false
 
 jobs:
@@ -25,7 +25,7 @@ jobs:
     if: inputs.action == 'staging' || inputs.action == 'promote'
     needs: verify
     environment: staging
-    runs-on: [self-hosted, linux, lattice-staging]
+    runs-on: [self-hosted, linux, warehouse-staging]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: lattice-wheel
+          name: warehouse-wheel
           path: ${{ runner.temp }}/candidate
       - run: python3 deploy/release.py staging "$RUNNER_TEMP/candidate" --digest "$RELEASE_DIGEST"
         env:
@@ -43,7 +43,7 @@ jobs:
     if: inputs.action == 'promote'
     needs: [verify, staging]
     environment: production
-    runs-on: [self-hosted, linux, lattice-production]
+    runs-on: [self-hosted, linux, warehouse-production]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -51,7 +51,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: lattice-wheel
+          name: warehouse-wheel
           path: ${{ runner.temp }}/candidate
       - run: python3 deploy/release.py production "$RUNNER_TEMP/candidate" --digest "$RELEASE_DIGEST"
         env:
@@ -61,7 +61,7 @@ jobs:
     if: startsWith(inputs.action, 'mcp-')
     needs: verify
     environment: ${{ inputs.action == 'mcp-production' && 'production' || 'staging' }}
-    runs-on: ${{ inputs.action == 'mcp-production' && 'lattice-mcp-production' || 'lattice-mcp-staging' }}
+    runs-on: ${{ inputs.action == 'mcp-production' && 'warehouse-mcp-production' || 'warehouse-mcp-staging' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -69,7 +69,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: lattice-wheel
+          name: warehouse-wheel
           path: ${{ runner.temp }}/candidate
       - run: python3 deploy/release.py mcp "$RUNNER_TEMP/candidate" --digest "$RELEASE_DIGEST" --stage "$STAGE"
         env:
@@ -79,7 +79,7 @@ jobs:
   rollback:
     if: github.ref == 'refs/heads/main' && startsWith(inputs.action, 'rollback-')
     environment: ${{ inputs.action == 'rollback-production' && 'production' || 'staging' }}
-    runs-on: ${{ inputs.action == 'rollback-production' && 'lattice-production' || 'lattice-staging' }}
+    runs-on: ${{ inputs.action == 'rollback-production' && 'warehouse-production' || 'warehouse-staging' }}
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

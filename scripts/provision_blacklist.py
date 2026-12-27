@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -17,5 +18,5 @@ async def provision() -> None:
 
 
 if __name__ == "__main__":
-    load_dotenv()
+    load_dotenv(Path.cwd() / ".env")
     asyncio.run(provision())

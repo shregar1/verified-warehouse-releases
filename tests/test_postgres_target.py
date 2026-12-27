@@ -15,10 +15,10 @@ def test_role_changes_preserve_canonical_destination(monkeypatch, tmp_path):
     assert postgres_target(socket) == PostgresTarget("/private/tmp/pg", 5434, "test")
     assert postgres_url(socket) == socket
     runtime = tmp_path / "runtime.env"
-    runtime.write_text(f"LATTICE_STAGE=staging\nDATABASE_URL={url}")
+    runtime.write_text(f"WAREHOUSE_STAGE=staging\nDATABASE_URL={url}")
     migration = tmp_path / "migration.env"
     url = "postgresql://migrator@db.test:5432/documents"
-    migration.write_text(f"LATTICE_STAGE=staging\nDATABASE_URL={url}")
+    migration.write_text(f"WAREHOUSE_STAGE=staging\nDATABASE_URL={url}")
     assert migration_url(migration, runtime, "staging") == url
     with pytest.raises(ValueError, match="stage"):
         migration_url(migration, runtime, "production")
@@ -27,7 +27,7 @@ def test_role_changes_preserve_canonical_destination(monkeypatch, tmp_path):
         "postgresql://db.test:5433/documents",
         "postgresql://db.test/other",
     ):
-        migration.write_text(f"LATTICE_STAGE=staging\nDATABASE_URL={url}")
+        migration.write_text(f"WAREHOUSE_STAGE=staging\nDATABASE_URL={url}")
         with pytest.raises(ValueError, match="targets"):
             migration_url(migration, runtime, "staging")
 

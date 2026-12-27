@@ -22,7 +22,7 @@ from dtos.request.abstraction import IRequestDTO
 from dtos.response.document.upload import UploadDocumentResponseDTO
 from dtos.response.envelope import Envelope
 
-DOCUMENT_READ_ENV = "LATTICE_DOCUMENT_READ"
+DOCUMENT_READ_ENV = "WAREHOUSE_DOCUMENT_READ"
 
 
 class MetadataRequestDTO(IRequestDTO):

@@ -51,19 +51,19 @@ def test_backup_covers_every_migrated_table():
     created = set()
     for sql in migrations._scripts().values():
         created.update(re.findall(r"CREATE TABLE public\.(\w+)", sql))
-    assert created and created | {"lattice_migrations", "document_id_seq"} == set(backup.TABLES)
+    assert created and created | {"warehouse_migrations", "document_id_seq"} == set(backup.TABLES)
 
 
 @asynccontextmanager
 async def disposable_databases(count):
-    admin_url = postgres_url(os.environ["LATTICE_TEST_DATABASE_URL"])
+    admin_url = postgres_url(os.environ["WAREHOUSE_TEST_DATABASE_URL"])
     admin = PostgresDatabaseUtility(admin_url)
     created, databases = [], []
     try:
         async with admin.engine.connect() as connection:
             await connection.execution_options(isolation_level="AUTOCOMMIT")
             for _ in range(count):
-                name = "lattice_restore_test_" + uuid4().hex
+                name = "warehouse_restore_test_" + uuid4().hex
                 await connection.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE template0')
                 created.append(name)
                 url = make_url(admin_url).set(database=name).render_as_string(hide_password=False)
@@ -82,7 +82,9 @@ async def disposable_databases(count):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(not os.getenv("LATTICE_TEST_DATABASE_URL"), reason="No disposable PostgreSQL configured")
+@pytest.mark.skipif(
+    not os.getenv("WAREHOUSE_TEST_DATABASE_URL"), reason="No disposable PostgreSQL configured"
+)
 async def test_snapshot_must_match_the_migrated_schema(tmp_path, monkeypatch):
     client = FakeS3()
     async with disposable_databases(2) as (source, target):
@@ -104,7 +106,7 @@ async def test_snapshot_must_match_the_migrated_schema(tmp_path, monkeypatch):
         assert backup.verify(root)["migrations"] == list(migrations._scripts())
         with pytest.raises(ValueError, match="omits tables"):
             await backup.restore(root, target.url, "target", client)
-        assert not await target.fetch_one(text("SELECT 1 FROM public.lattice_storage"))
+        assert not await target.fetch_one(text("SELECT 1 FROM public.warehouse_storage"))
 
         newer = tmp_path / "newer"
         await backup.create(newer, source.url, "source", client)
@@ -168,9 +170,9 @@ async def test_restore_filters_deployment_data_but_preserves_schema(archive, mon
     keep = (
         b"; Archive\n"
         b"1; 1259 22 TABLE public upload_attempt worker\n"
-        b"2; 1259 23 TABLE public lattice_storage worker\n"
+        b"2; 1259 23 TABLE public warehouse_storage worker\n"
         b"3; 0 21 TABLE DATA public document worker\n"
-        b"4; 0 24 TABLE DATA public lattice_migrations worker\n"
+        b"4; 0 24 TABLE DATA public warehouse_migrations worker\n"
         b"5; 0 25 SEQUENCE SET public document_id_seq worker\n"
     )
     calls = []
@@ -180,7 +182,7 @@ async def test_restore_filters_deployment_data_but_preserves_schema(archive, mon
         if "--list" in args:
             output.write(keep)
             output.write(b"6; 0 22 TABLE DATA public upload_attempt worker\n")
-            output.write(b"7; 0 23 TABLE DATA public lattice_storage worker\n")
+            output.write(b"7; 0 23 TABLE DATA public warehouse_storage worker\n")
         else:
             path = next(arg.removeprefix("--use-list=") for arg in args if arg.startswith("--use-list="))
             assert Path(path).read_bytes() == keep
@@ -277,7 +279,7 @@ async def legacy_snapshot(root, source, key, urn, monkeypatch):
             "--table=public.document",
             "--table=public.document_id_seq",
             "--table=public.upload_attempt",
-            "--table=public.lattice_migrations",
+            "--table=public.warehouse_migrations",
             output=archive,
         )
     legacy_manifest(root, make_url(source.url).database, key)
@@ -294,9 +296,11 @@ async def insert_attempt(source):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("legacy", [False, True])
-@pytest.mark.skipif(not os.getenv("LATTICE_TEST_DATABASE_URL"), reason="No disposable PostgreSQL configured")
+@pytest.mark.skipif(
+    not os.getenv("WAREHOUSE_TEST_DATABASE_URL"), reason="No disposable PostgreSQL configured"
+)
 async def test_disposable_snapshot_roundtrip(tmp_path, legacy, monkeypatch):
-    admin_url = postgres_url(os.environ["LATTICE_TEST_DATABASE_URL"])
+    admin_url = postgres_url(os.environ["WAREHOUSE_TEST_DATABASE_URL"])
     admin = PostgresDatabaseUtility(admin_url)
     created = []
     databases = []
@@ -305,7 +309,7 @@ async def test_disposable_snapshot_roundtrip(tmp_path, legacy, monkeypatch):
         async with admin.engine.connect() as connection:
             await connection.execution_options(isolation_level="AUTOCOMMIT")
             for _ in range(2):
-                name = "lattice_restore_test_" + uuid4().hex
+                name = "warehouse_restore_test_" + uuid4().hex
                 await connection.exec_driver_sql(f'CREATE DATABASE "{name}" TEMPLATE template0')
                 created.append(name)
                 url = make_url(admin_url).set(database=name).render_as_string(hide_password=False)
@@ -368,7 +372,7 @@ async def test_disposable_snapshot_roundtrip(tmp_path, legacy, monkeypatch):
             toc.seek(0)
             listing = toc.read()
             assert (b"TABLE DATA public upload_attempt " in listing) == legacy
-            assert b"TABLE DATA public lattice_storage " not in listing
+            assert b"TABLE DATA public warehouse_storage " not in listing
         endpoint = "https://recovery.example.org"
         await backup.restore(root, target.url, "target", client, endpoint_url=endpoint)
         await require_binding(target, "target", endpoint)

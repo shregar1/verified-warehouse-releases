@@ -125,13 +125,17 @@ def test_local_shutdown_flushes_transactions(tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(not os.getenv("LATTICE_TEST_DATABASE_URL"), reason="No disposable PostgreSQL configured")
+@pytest.mark.skipif(
+    not os.getenv("WAREHOUSE_TEST_DATABASE_URL"), reason="No disposable PostgreSQL configured"
+)
 async def test_postgres_middleware_persistence(tmp_path):
     from repositories.local_upload import LocalDocuments
 
     app = create_app(
         Settings(
-            local_directory=tmp_path, document_read=True, database_url=os.environ["LATTICE_TEST_DATABASE_URL"]
+            local_directory=tmp_path,
+            document_read=True,
+            database_url=os.environ["WAREHOUSE_TEST_DATABASE_URL"],
         ),
         records=LocalDocuments(tmp_path),
     )

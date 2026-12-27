@@ -246,14 +246,14 @@ def configured_agent(monkeypatch, tmp_path, setting):
     monkeypatch.delenv("MCP_HOST", raising=False)
     monkeypatch.delenv("MCP_PORT", raising=False)
     for name, value in {
-        "LATTICE_CONFIG_DIR": str(tmp_path),
+        "WAREHOUSE_CONFIG_DIR": str(tmp_path),
         "MCP_AGENT": setting.agent,
         "MCP_AGENT_KEY": setting.agent_key,
         "MCP_KEY": setting.mcp_key,
         "MCP_PUBLIC_URL": setting.public_url,
         "MCP_BACKEND_URL": setting.backend_url,
         "MCP_LOGIN_URL": "https://identity.test/sign-in",
-        "LATTICE_DOCUMENT_READ": "true",
+        "WAREHOUSE_DOCUMENT_READ": "true",
     }.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr("configurations.auth.agent.config_store", ConfigStore())
@@ -263,7 +263,7 @@ def configured_agent(monkeypatch, tmp_path, setting):
 
 @pytest.mark.asyncio
 async def test_mcp_requires_explicit_opt_in_and_read_access(setting, configured_agent, monkeypatch):
-    monkeypatch.delenv("LATTICE_DOCUMENT_READ")
+    monkeypatch.delenv("WAREHOUSE_DOCUMENT_READ")
     server = from_environment()
     try:
         assert not server.catalog.list("ADMIN")

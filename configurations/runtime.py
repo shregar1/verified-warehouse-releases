@@ -9,7 +9,7 @@ from utilities.env import first_env
 @dataclass(frozen=True)
 class Settings:
     environment: str = "development"
-    title: str = "lattice-py"
+    title: str = "verified-warehouse"
     jwt_secret: str = field(default="", repr=False)
     refresh_secret: str = field(default="", repr=False)
     previous_secret: str = field(default="", repr=False)
@@ -28,7 +28,7 @@ class Settings:
 
     def __post_init__(self) -> None:
         if self.environment not in ("production", "development"):
-            raise ValueError("LATTICE_ENV must be production or development")
+            raise ValueError("WAREHOUSE_ENV must be production or development")
         if not 1 <= self.max_concurrent_uploads <= 128 or self.blacklist_max_stale_seconds < 1:
             raise ValueError("Invalid upload concurrency or blacklist age limit")
         if self.scanner_socket and not self.scanner_socket.is_absolute():
@@ -70,9 +70,9 @@ class Settings:
             raise ValueError("Invalid DOCUMENT_SCAN_POLICY")
         if policy == "required" and not os.getenv("CLAMD_SOCKET"):
             raise ValueError("Scanning requires CLAMD_SOCKET")
-        read = first_env("LATTICE_DOCUMENT_READ", default="false").lower()
+        read = first_env("WAREHOUSE_DOCUMENT_READ", default="false").lower()
         if read not in ("true", "false"):
-            raise ValueError("LATTICE_DOCUMENT_READ must be true or false")
+            raise ValueError("WAREHOUSE_DOCUMENT_READ must be true or false")
         return cls(
             previous_secret=os.getenv("JWT_PREVIOUS_SECRET", ""),
             previous_refresh_secret=os.getenv("JWT_PREVIOUS_REFRESH_SECRET", ""),
@@ -81,8 +81,8 @@ class Settings:
             document_read=read == "true",
             max_concurrent_uploads=int(first_env("MAX_CONCURRENT_UPLOADS", default="4")),
             blacklist_max_stale_seconds=int(first_env("BLACKLIST_MAX_STALE_SECONDS", default="300")),
-            environment=os.getenv("LATTICE_ENV", "development"),
-            title=first_env("PROJECT_NAME", default="lattice-py"),
+            environment=os.getenv("WAREHOUSE_ENV", "development"),
+            title=first_env("PROJECT_NAME", default="verified-warehouse"),
             jwt_secret=os.getenv("JWT_SECRET", ""),
             refresh_secret=os.getenv("JWT_REFRESH_SECRET", ""),
             database_url=os.getenv("DATABASE_URL", ""),

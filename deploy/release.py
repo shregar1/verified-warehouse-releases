@@ -12,10 +12,10 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import mkdtemp
 
-ROOT = Path("/srv/lattice")
-MCP_ROOT = Path("/srv/lattice-mcp")
-CONFIG = Path("/etc/lattice")
-MCP_UNIT = "lattice-mcp.service"
+ROOT = Path("/srv/warehouse")
+MCP_ROOT = Path("/srv/warehouse-mcp")
+CONFIG = Path("/etc/warehouse")
+MCP_UNIT = "warehouse-mcp.service"
 
 
 def run(*args: str | Path) -> None:
@@ -26,13 +26,13 @@ def require_host(stage: str, settings: str = "runtime.env") -> None:
     # Check the operator-owned file in this controller before invoking any
     # previous installation, whose own deployment code can be older.
     lines = (CONFIG / settings).read_text(encoding="utf-8").splitlines()
-    declarations = [line.strip() for line in lines if re.match(r"\s*(?:export\s+)?LATTICE_STAGE\b", line)]
-    if stage not in ("production", "staging") or declarations != [f"LATTICE_STAGE={stage}"]:
+    declarations = [line.strip() for line in lines if re.match(r"\s*(?:export\s+)?WAREHOUSE_STAGE\b", line)]
+    if stage not in ("production", "staging") or declarations != [f"WAREHOUSE_STAGE={stage}"]:
         raise ValueError("Host stage does not match the selected deployment")
 
 
 def require_managed(root: Path, candidate: Path) -> None:
-    marker = candidate / "lattice-release.sha256"
+    marker = candidate / "warehouse-release.sha256"
     if (
         candidate.parent != root
         or candidate.is_symlink()
@@ -45,7 +45,7 @@ def require_managed(root: Path, candidate: Path) -> None:
 
 
 def install(bundle: Path, root: Path, digest: str | None = None, *, mcp: bool = False) -> Path:
-    (wheel,) = bundle.glob("lattice_py-*.whl")
+    (wheel,) = bundle.glob("verified_warehouse-*.whl")
     locked = [bundle / "requirements.txt", bundle / "requirements-mcp.txt"]
     if not all(f.is_file() for f in locked):
         raise ValueError("Artifact checksum mismatch")
@@ -73,7 +73,7 @@ def install(bundle: Path, root: Path, digest: str | None = None, *, mcp: bool = 
     )
     run("uv", "pip", "install", "--python", python, "--no-deps", wheel)
     run("uv", "pip", "check", "--python", python)
-    marker = dest / "lattice-release.sha256"
+    marker = dest / "warehouse-release.sha256"
     marker.write_text(actual + "\n", encoding="ascii")
     marker.chmod(0o444)
     if mcp:
@@ -97,9 +97,9 @@ def verify(candidate: Path, stage: str, mode: str) -> None:
 
 
 def restart(candidate: Path, stage: str) -> None:
-    run("systemctl", "restart", "lattice.service")
+    run("systemctl", "restart", "warehouse.service")
     verify(candidate, stage, "running")
-    run("systemctl", "is-active", "--quiet", "lattice.service")
+    run("systemctl", "is-active", "--quiet", "warehouse.service")
 
 
 def activate(root: Path, candidate: Path, stage: str, check: Callable[[], None]) -> None:
@@ -111,7 +111,9 @@ def activate(root: Path, candidate: Path, stage: str, check: Callable[[], None])
         require_managed(root, prior)
     # Recheck immediately before switching, including on explicit rollback.
     verify(candidate, stage, "config")
-    switch_over(root, candidate, prior, lambda installed: restart(installed, stage), "lattice.service", check)
+    switch_over(
+        root, candidate, prior, lambda installed: restart(installed, stage), "warehouse.service", check
+    )
 
 
 def switch_over(

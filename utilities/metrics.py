@@ -55,8 +55,8 @@ def exposition(state: Any) -> str:
     lines = []
     with _LOCK:
         for name, value in sorted(_COUNTERS.items()):
-            lines.extend((f"# TYPE lattice_{name}_total counter", f"lattice_{name}_total {value}"))
-        base = "lattice_http_request_duration_seconds"
+            lines.extend((f"# TYPE warehouse_{name}_total counter", f"warehouse_{name}_total {value}"))
+        base = "warehouse_http_request_duration_seconds"
         lines.append(f"# TYPE {base} histogram")
         for upper in (*_BUCKETS, "+Inf"):
             lines.append(f'{base}_bucket{{le="{upper}"}} {_observations[upper]}')
@@ -72,5 +72,5 @@ def exposition(state: Any) -> str:
         gauges["postgres_connections_in_use"] = pool.checkedout()
         gauges["postgres_connection_limit"] = state.database.pool_size + state.database.max_overflow
     for name, value in gauges.items():
-        lines.extend((f"# TYPE lattice_{name} gauge", f"lattice_{name} {value}"))
+        lines.extend((f"# TYPE warehouse_{name} gauge", f"warehouse_{name} {value}"))
     return "\n".join(lines) + "\n"

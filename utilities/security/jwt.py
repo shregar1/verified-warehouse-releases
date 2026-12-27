@@ -35,8 +35,8 @@ class JWTUtility(IUtility):
             raise RuntimeError("Set JWT_SECRET and JWT_REFRESH_SECRET")
         self.previous_secret = previous_secret
         self.previous_refresh_secret = previous_refresh_secret
-        self.issuer = issuer or first_env("JWT_ISSUER", default="lattice")
-        self.audience = audience or first_env("JWT_AUDIENCE", default="lattice-api")
+        self.issuer = issuer or first_env("JWT_ISSUER", default="warehouse")
+        self.audience = audience or first_env("JWT_AUDIENCE", default="warehouse-api")
         self.algorithm = algorithm
         self.access_ttl_seconds = access_ttl_seconds
         self.refresh_ttl_seconds = refresh_ttl_seconds

@@ -1,6 +1,6 @@
-# Lattice (Python)
+# Warehouse (Python)
 
-Lattice is a FastAPI backend with an admin document upload API. It runs locally with files and uses PostgreSQL and a private S3-compatible bucket in production.
+Warehouse is a FastAPI backend with an admin document upload API. It runs locally with files and uses PostgreSQL and a private S3-compatible bucket in production.
 
 ## Run locally
 
@@ -13,9 +13,9 @@ make simulate
 make run
 ```
 
-Open [the development API docs](http://127.0.0.1:8000/docs). `main:app` loads `.env` and builds the server with `application.create_app()`. The `lattice-api` command also runs it. With no service URLs or bucket configured, the development app writes a UUID-named `.bin` object and a `.json` metadata record under `LOCAL_DOCUMENT_DIR`. Signing keys left empty in development are random for each app instance.
+Open [the development API docs](http://127.0.0.1:8000/docs). `main:app` loads `.env` and builds the server with `application.create_app()`. The `warehouse-api` command also runs it. With no service URLs or bucket configured, the development app writes a UUID-named `.bin` object and a `.json` metadata record under `LOCAL_DOCUMENT_DIR`. Signing keys left empty in development are random for each app instance.
 
-`make simulate` runs the API in memory with a temporary directory, its own signing keys and no remote services. It verifies missing credentials, a successful upload and a duplicate. The installed command is `lattice-simulate --strict`. Strict mode fails on errors, an empty suite or a missing API journey.
+`make simulate` runs the API in memory with a temporary directory, its own signing keys and no remote services. It verifies missing credentials, a successful upload and a duplicate. The installed command is `warehouse-simulate --strict`. Strict mode fails on errors, an empty suite or a missing API journey.
 
 ### Try an authenticated upload
 
@@ -34,16 +34,16 @@ A successful request returns 201 with the document's URN, filename, content type
 
 ## Verify changes
 
-`make check` runs Ruff lint and format checks, pytest and the strict simulation. Set `LATTICE_TEST_DATABASE_URL` and `LATTICE_TEST_REDIS_URL` **only to disposable test services** to include the integration tests. They create tables and write test data. Without those URLs, the integration tests skip. [CI](.github/workflows/checks.yml) runs both Python 3.11 and 3.13 with PostgreSQL 17 and Redis 7, then tests the installed wheel and minimal distribution outside the checkout's import path.
+`make check` runs Ruff lint and format checks, pytest and the strict simulation. Set `WAREHOUSE_TEST_DATABASE_URL` and `WAREHOUSE_TEST_REDIS_URL` **only to disposable test services** to include the integration tests. They create tables and write test data. Without those URLs, the integration tests skip. [CI](.github/workflows/checks.yml) runs both Python 3.11 and 3.13 with PostgreSQL 17 and Redis 7, then tests the installed wheel and minimal distribution outside the checkout's import path.
 
 ## Deploy
 
 The [release runbook](docs/release.md) covers the locked wheel, Linux service, staging checks, promotion and automatic rollback. See also [backups and recovery](docs/backup.md), [monitoring](docs/monitoring.md) and [optional MCP](docs/mcp.md). The manual setup below explains the underlying service requirements.
 
-1. Build the locked runtime with `uv sync --locked --no-editable --extra aws`. Production entry points require `LATTICE_ENV=production`, `LATTICE_STAGE` set to staging or production, a dedicated `METRICS_TOKEN`, shared Redis and an explicit `DOCUMENT_SCAN_POLICY`. Use `required` with `CLAMD_SOCKET` for scanned documents. Reserve `private-only` for isolated documents that will remain inaccessible for processing or distribution. Managed deployments also require `LATTICE_INGRESS_URL`.
+1. Build the locked runtime with `uv sync --locked --no-editable --extra aws`. Production entry points require `WAREHOUSE_ENV=production`, `WAREHOUSE_STAGE` set to staging or production, a dedicated `METRICS_TOKEN`, shared Redis and an explicit `DOCUMENT_SCAN_POLICY`. Use `required` with `CLAMD_SOCKET` for scanned documents. Reserve `private-only` for isolated documents that will remain inaccessible for processing or distribution. Managed deployments also require `WAREHOUSE_INGRESS_URL`.
 2. Configure `DATABASE_URL` with one explicit host and database, and `STORAGE_BUCKET` with a private bucket. Grant the service permission to check the bucket, write and read objects and delete failed uploads. Use workload credentials or both storage key settings. Set `STORAGE_REGION` and, for custom S3 endpoints, `STORAGE_ENDPOINT_URL`. Generic SDK endpoint overrides are ignored to keep the binding consistent.
-3. Set independent random `JWT_SECRET` and `JWT_REFRESH_SECRET` values of at least 32 bytes each. Share the appropriate keys with the trusted issuer and across workers. The API expects HS256 bearer tokens and has no public login or token endpoint. Required claims are `sub`, `iss` (default `lattice`), `aud` (default `lattice-api`), `iat`, `exp`, `jti` and `type=access`. Uploads require `user_type_code=ADMIN`. The subject owns the document. Include `tenant_urn` when applying tenant policy.
-4. Follow the [first installation and upgrade procedure](docs/release.md#first-installation-or-upgrade-from-an-unmanaged-release). Back up existing data, confirm the migration and runtime targets match, apply migrations and provision the storage binding once. The application needs SELECT on `public.lattice_storage`, SELECT and INSERT on `public.document`, USAGE on its ID sequence and SELECT, INSERT and DELETE on `public.upload_attempt`, plus INSERT on `public.transaction_log` and `public.staff_access_log`. Only the provisioning role should insert the binding. Append numbered migrations and leave released SQL unchanged.
+3. Set independent random `JWT_SECRET` and `JWT_REFRESH_SECRET` values of at least 32 bytes each. Share the appropriate keys with the trusted issuer and across workers. The API expects HS256 bearer tokens and has no public login or token endpoint. Required claims are `sub`, `iss` (default `warehouse`), `aud` (default `warehouse-api`), `iat`, `exp`, `jti` and `type=access`. Uploads require `user_type_code=ADMIN`. The subject owns the document. Include `tenant_urn` when applying tenant policy.
+4. Follow the [first installation and upgrade procedure](docs/release.md#first-installation-or-upgrade-from-an-unmanaged-release). Back up existing data, confirm the migration and runtime targets match, apply migrations and provision the storage binding once. The application needs SELECT on `public.warehouse_storage`, SELECT and INSERT on `public.document`, USAGE on its ID sequence and SELECT, INSERT and DELETE on `public.upload_attempt`, plus INSERT on `public.transaction_log` and `public.staff_access_log`. Only the provisioning role should insert the binding. Append numbered migrations and leave released SQL unchanged.
 5. Run the ASGI server behind your TLS ingress. For a same-host proxy use `.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log`. Set `TRUSTED_PROXY_CIDRS` to the ingress addresses that supply client IPs. Set ingress timeouts, rate limits, HTTPS headers and an aggregate request limit with room for multipart overhead. Budget temporary disk and memory for concurrent uploads. Each validated file is read into memory before storage.
 6. Check `GET /health` for liveness and `GET /ready` for readiness. Both are public. Readiness returns 503 on failed storage or metadata checks, or before the first configured blacklist load. Test one real staging upload and confirm its object and row before promoting the release. Monitor latency, 5xx responses, policy refresh failures and upload cleanup logs.
 
@@ -53,9 +53,9 @@ For rollback, drain the new workers and restore the previous application release
 
 With `DATABASE_URL` configured, migration `0004_middleware_logs.sql` creates `public.transaction_log` and `public.staff_access_log`. Give the runtime role INSERT on both. Readiness checks these grants. Local development without PostgreSQL uses `middleware.sqlite3` in the configured local document directory. PostgreSQL failures never redirect writes to SQLite.
 
-Each HTTP request other than `/health`, `/ready` and `/metrics` queues a transaction summary with its method, route template or `unmatched`, status, elapsed time, timestamp, transaction URN and available user and tenant identifiers. A bounded worker batches inserts and drains for up to five seconds at shutdown. Overload, database errors or an abrupt shutdown can lose summaries. Each loss increments `lattice_transaction_log_drops_total`. A short status line for every request, probes included, also goes to stderr. Query strings, credentials and bodies are excluded.
+Each HTTP request other than `/health`, `/ready` and `/metrics` queues a transaction summary with its method, route template or `unmatched`, status, elapsed time, timestamp, transaction URN and available user and tenant identifiers. A bounded worker batches inserts and drains for up to five seconds at shutdown. Overload, database errors or an abrupt shutdown can lose summaries. Each loss increments `warehouse_transaction_log_drops_total`. A short status line for every request, probes included, also goes to stderr. Query strings, credentials and bodies are excluded.
 
-Successful admin reads of document metadata, including MCP reads, require a committed staff access row before the response starts. A failed write returns HTTP 500 without the metadata. The row identifies the operation, data kind, document, user, tenant and client IP. Use the response's `X-Transaction-URN` to look up `transaction_urn` in either table. A failed staff write increments `lattice_staff_access_log_failures_total`. Restrict access to both tables and their backups. The supplied `lattice-prune` timer deletes transaction summaries after 90 days and keeps staff access rows unless you pass `--staff-days`.
+Successful admin reads of document metadata, including MCP reads, require a committed staff access row before the response starts. A failed write returns HTTP 500 without the metadata. The row identifies the operation, data kind, document, user, tenant and client IP. Use the response's `X-Transaction-URN` to look up `transaction_urn` in either table. A failed staff write increments `warehouse_staff_access_log_failures_total`. Restrict access to both tables and their backups. The supplied `warehouse-prune` timer deletes transaction summaries after 90 days and keeps staff access rows unless you pass `--staff-days`.
 
 ### Shared quotas and optional services
 
@@ -133,4 +133,4 @@ For a locking read followed by a write, use `async with db.transaction():` in th
 
 ## Optional document metadata and MCP
 
-Set `LATTICE_DOCUMENT_READ=true` to enable `GET /api/v1/admin/document/{urn}`. Only the signed-in admin who owns the document in the same tenant can read its metadata. The default remains upload-only. The optional `DOCUMENT_READER` agent can call this read operation through MCP and cannot upload or download files. See [MCP setup and the external sign-in contract](docs/mcp.md).
+Set `WAREHOUSE_DOCUMENT_READ=true` to enable `GET /api/v1/admin/document/{urn}`. Only the signed-in admin who owns the document in the same tenant can read its metadata. The default remains upload-only. The optional `DOCUMENT_READER` agent can call this read operation through MCP and cannot upload or download files. See [MCP setup and the external sign-in contract](docs/mcp.md).

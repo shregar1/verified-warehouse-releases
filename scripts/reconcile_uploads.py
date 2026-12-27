@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import os
 from contextlib import AsyncExitStack
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -62,7 +63,7 @@ async def main() -> int:
         "--apply", action="store_true", help="Clean up uncommitted, inactive attempts older than 24 hours."
     )
     options = parser.parse_args()
-    load_dotenv()
+    load_dotenv(Path.cwd() / ".env")
     async with AsyncExitStack() as stack:
         url = os.getenv("DATABASE_URL")
         if not url:

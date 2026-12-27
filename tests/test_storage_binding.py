@@ -19,7 +19,7 @@ from utilities.database.postgres import PostgresDatabaseUtility
 from utilities.storage.binding import StorageMismatch, bind_storage, require_binding, storage_identity
 from utilities.storage.s3 import S3StorageUtility
 
-URL = os.environ.get("LATTICE_TEST_DATABASE_URL")
+URL = os.environ.get("WAREHOUSE_TEST_DATABASE_URL")
 
 
 def test_storage_identity_rejects_missing_bucket_and_url_credentials():
@@ -63,7 +63,7 @@ async def test_provision_checks_inventory_and_refuses_rebinding():
         await migrate(db)
         async with db.transaction() as connection:
             # This test rolls back its fixture, including any pre-existing binding.
-            await connection.exec_driver_sql("DELETE FROM public.lattice_storage")
+            await connection.exec_driver_sql("DELETE FROM public.warehouse_storage")
             await connection.exec_driver_sql("DELETE FROM public.document")
             repo = UploadRepository(postgres_database=db, storage=store)
             await repo.record(**sample(), sha256=digest)
@@ -75,7 +75,7 @@ async def test_provision_checks_inventory_and_refuses_rebinding():
             store.object_sha256.return_value = "b" * 64
             with pytest.raises(RuntimeError, match="different"):
                 await provision(db, store)
-            assert not await db.fetch_one(text("SELECT 1 FROM public.lattice_storage"))
+            assert not await db.fetch_one(text("SELECT 1 FROM public.warehouse_storage"))
             store.object_sha256.return_value = digest
             assert await provision(db, store) == 1
             assert await provision(db, store) == 1
@@ -84,7 +84,7 @@ async def test_provision_checks_inventory_and_refuses_rebinding():
                 with pytest.raises(StorageMismatch):
                     await bind_storage(db, bucket, endpoint)
             await require_binding(db, store.bucket, store.endpoint_url)
-            await connection.exec_driver_sql("UPDATE public.lattice_storage SET database_name = 'another'")
+            await connection.exec_driver_sql("UPDATE public.warehouse_storage SET database_name = 'another'")
             assert not await repo.ready()
             await connection.rollback()
     finally:

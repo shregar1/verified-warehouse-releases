@@ -7,7 +7,7 @@ from scripts.import_configs import ConfigImporter
 
 
 def test_external_configuration_works_for_read_and_import(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("LATTICE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("WAREHOUSE_CONFIG_DIR", str(tmp_path))
     monkeypatch.delenv("MONGO_URL", raising=False)
     store = ConfigStore()
     path = tmp_path / "auth" / "agent" / "config.json"
@@ -29,10 +29,10 @@ def test_external_configuration_works_for_read_and_import(tmp_path, monkeypatch,
 
 def test_explicit_missing_or_ambiguous_config_fails(tmp_path, monkeypatch):
     monkeypatch.delenv("MONGO_URL", raising=False)
-    monkeypatch.setenv("LATTICE_CONFIG_DIR", str(tmp_path / "absent"))
-    with pytest.raises(RuntimeError, match="LATTICE_CONFIG_DIR"):
+    monkeypatch.setenv("WAREHOUSE_CONFIG_DIR", str(tmp_path / "absent"))
+    with pytest.raises(RuntimeError, match="WAREHOUSE_CONFIG_DIR"):
         ConfigStore().read("auth_agent", default={})
-    monkeypatch.setenv("LATTICE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("WAREHOUSE_CONFIG_DIR", str(tmp_path))
     (tmp_path / "auth").mkdir()
     (tmp_path / "auth" / "agent.json").write_text("{}")
     (tmp_path / "auth_agent.json").write_text("{}")

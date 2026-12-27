@@ -21,8 +21,8 @@ def _private_key(encoded: str | None) -> ec.EllipticCurvePrivateKey:
 
 
 class ECDHUtility(IUtility):
-    SALT: bytes = b"lattice-ecdh-salt"
-    INFO: bytes = b"lattice-ecdh"
+    SALT: bytes = b"warehouse-ecdh-salt"
+    INFO: bytes = b"warehouse-ecdh"
 
     def __init__(self, private_key: str | None = None, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

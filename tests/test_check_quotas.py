@@ -38,13 +38,13 @@ async def test_release_rejects_redis_script_permission_error(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(not os.getenv("LATTICE_TEST_REDIS_URL"), reason="No disposable Redis configured")
+@pytest.mark.skipif(not os.getenv("WAREHOUSE_TEST_REDIS_URL"), reason="No disposable Redis configured")
 async def test_real_preflight_leaves_only_short_lived_keys(monkeypatch):
     from uuid import uuid4
 
     prefix = f"preflight:{uuid4()}:"
     monkeypatch.setenv("REDIS_PREFIX", prefix)
-    url = os.environ["LATTICE_TEST_REDIS_URL"]
+    url = os.environ["WAREHOUSE_TEST_REDIS_URL"]
     await verify_quotas(Settings(rate_limit_url=url))
     async with Redis.from_url(url) as client:
         keys = [key async for key in client.scan_iter(match=f"{prefix}*")]

@@ -22,16 +22,16 @@ from utilities.storage.binding import bind_storage, require_binding, storage_ide
 from utilities.storage.s3 import S3StorageUtility
 
 BLOCK = 1024 * 1024
-SCHEMA_ONLY = ("upload_attempt", "lattice_storage")
+SCHEMA_ONLY = ("upload_attempt", "warehouse_storage")
 TABLES = (
     "document",
     "document_id_seq",
-    "lattice_migrations",
+    "warehouse_migrations",
     "transaction_log",
     "staff_access_log",
     *SCHEMA_ONLY,
 )
-HISTORY = "SELECT version, checksum FROM public.lattice_migrations ORDER BY version"
+HISTORY = "SELECT version, checksum FROM public.warehouse_migrations ORDER BY version"
 MISSING = text("""
     SELECT name FROM unnest(CAST(:names AS text[])) AS name
     WHERE to_regclass('public.' || quote_ident(name)) IS NULL
@@ -240,7 +240,7 @@ async def _restore_database(archive: Path, url: str) -> None:
         await _pg(url, "pg_restore", "--list", path, output=listing)
         listing.seek(0)
         for line in listing:
-            if not re.search(rb"\bTABLE DATA\s+public\s+(?:upload_attempt|lattice_storage)(?:\s|$)", line):
+            if not re.search(rb"\bTABLE DATA\s+public\s+(?:upload_attempt|warehouse_storage)(?:\s|$)", line):
                 filtered.write(line)
         filtered.flush()
         await _pg(
@@ -299,7 +299,7 @@ async def restore(root: Path, url: str, bucket: str, client: Any, *, endpoint_ur
             if (
                 await connection.exec_driver_sql("""
                 SELECT EXISTS (SELECT FROM public.upload_attempt)
-                    OR EXISTS (SELECT FROM public.lattice_storage)
+                    OR EXISTS (SELECT FROM public.warehouse_storage)
             """)
             ).scalar_one():
                 raise ValueError("Unexpected source reservations or storage binding in recovery database")
@@ -325,7 +325,7 @@ async def main() -> None:
     if args.action == "verify":
         verify(args.directory)
     else:
-        load_dotenv()
+        load_dotenv(Path.cwd() / ".env")
         prefix = "RECOVERY_" if args.action == "restore" else ""
         url, bucket = os.getenv(prefix + "DATABASE_URL"), os.getenv(prefix + "STORAGE_BUCKET")
         if not url or not bucket or not bucket.strip():

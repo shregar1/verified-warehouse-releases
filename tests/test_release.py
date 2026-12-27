@@ -88,9 +88,9 @@ def test_metrics_are_private_and_aggregate(tmp_path):
         assert client.get("/metrics", headers=auth(app)).status_code == 401
         result = client.get("/metrics", headers={"Authorization": f"Bearer {token}"})
         assert result.status_code == 200 and token not in result.text
-        assert 'lattice_http_request_duration_seconds_bucket{le="+Inf"}' in result.text
-        assert "lattice_http_2xx_total" in result.text
-        assert "lattice_upload_uncertain_commits_total" in result.text
+        assert 'warehouse_http_request_duration_seconds_bucket{le="+Inf"}' in result.text
+        assert "warehouse_http_2xx_total" in result.text
+        assert "warehouse_upload_uncertain_commits_total" in result.text
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,4 @@
-"""Only runs against a disposable instance supplied via LATTICE_TEST_REDIS_URL."""
+"""Only runs against a disposable instance supplied via WAREHOUSE_TEST_REDIS_URL."""
 
 import asyncio
 import os
@@ -17,7 +17,7 @@ from dtos.middleware.rate_limit import RateLimitDTO
 from middlewares.access.rate_limit import RateLimitMiddleware
 from tests.test_rate_limit import verify_atomic_limits
 
-URL = os.environ.get("LATTICE_TEST_REDIS_URL")
+URL = os.environ.get("WAREHOUSE_TEST_REDIS_URL")
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not URL, reason="No disposable Redis configured")]
 
 

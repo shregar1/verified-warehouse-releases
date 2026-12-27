@@ -27,7 +27,7 @@ async def test_only_completed_readiness_checks_advance_heartbeat(tmp_path, monke
         async def heartbeat():
             result = await client.get("/metrics", headers={"Authorization": f"Bearer {token}"})
             assert result.status_code == 200
-            metric = "lattice_readiness_last_check_timestamp_seconds "
+            metric = "warehouse_readiness_last_check_timestamp_seconds "
             return int(
                 next(
                     line.removeprefix(metric) for line in result.text.splitlines() if line.startswith(metric)
@@ -59,14 +59,14 @@ async def test_only_completed_readiness_checks_advance_heartbeat(tmp_path, monke
 
 @pytest.mark.parametrize("timer", ["backup", "reconcile", "prune"])
 def test_timer_service_reports_outcome_and_recovers(tmp_path, monkeypatch, timer):
-    service = Path(__file__).resolve().parents[1] / "deploy" / f"lattice-{timer}.service"
+    service = Path(__file__).resolve().parents[1] / "deploy" / f"warehouse-{timer}.service"
     config = service.read_text()
-    assert f"StateDirectory=lattice-metrics/{timer}\n" in config
-    assert f"ExecStopPost=/srv/lattice/current/bin/python -I -m scripts.timer_metrics {timer}\n" in config
+    assert f"StateDirectory=warehouse-metrics/{timer}\n" in config
+    assert f"ExecStopPost=/srv/warehouse/current/bin/python -I -m scripts.timer_metrics {timer}\n" in config
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     monkeypatch.setattr("sys.argv", ["timer_metrics", timer])
     monkeypatch.setattr(timer_metrics, "time", lambda: now)
-    path = tmp_path / f"lattice_{timer}.prom"
+    path = tmp_path / f"warehouse_{timer}.prom"
     for now, result, success in [
         (100, "success", 1),
         (110, "exit-code", 0),
@@ -79,14 +79,14 @@ def test_timer_service_reports_outcome_and_recovers(tmp_path, monkeypatch, timer
         assert path.stat().st_mode & 0o777 == 0o644
         samples = [line for line in path.read_text().splitlines() if not line.startswith("#")]
         assert samples == [
-            f'lattice_timer_last_completion_timestamp_seconds{{timer="{timer}"}} {now}',
-            f'lattice_timer_success{{timer="{timer}"}} {success}',
+            f'warehouse_timer_last_completion_timestamp_seconds{{timer="{timer}"}} {now}',
+            f'warehouse_timer_success{{timer="{timer}"}} {success}',
         ]
 
 
 def test_failed_timer_metric_publication_preserves_previous_snapshot(tmp_path, monkeypatch):
     timer_metrics.publish(tmp_path, "backup", "success")
-    path = tmp_path / "lattice_backup.prom"
+    path = tmp_path / "warehouse_backup.prom"
     previous = path.read_bytes()
 
     def fail_replace(*args):

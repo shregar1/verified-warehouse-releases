@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
-wheel, = root.glob("lattice_py-*.whl")
+wheel, = root.glob("verified_warehouse-*.whl")
 (root / "SHA256SUMS").write_text("".join(
     f"{sha256(f.read_bytes()).hexdigest()}  {f.name}\n"
     for f in [wheel, root / "requirements.txt", root / "requirements-mcp.txt"]

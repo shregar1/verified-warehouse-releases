@@ -117,7 +117,7 @@ class RateLimitMiddleware(IMiddleware):
         )
         if prefix is None:
             prefix = first_env("REDIS_PREFIX") if use_environment else None
-        prefix = prefix or "lattice:"
+        prefix = prefix or "warehouse:"
         self._prefix = _quota_prefix(prefix)
         self._fallback = False
         self._buckets: OrderedDict[_Budget, deque[float]] = OrderedDict()

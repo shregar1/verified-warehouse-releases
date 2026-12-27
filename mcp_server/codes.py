@@ -22,7 +22,7 @@ class AuthorizationCodes:
 
     def _key(self, code: str) -> str:
         # Keep both the raw code and the backend grant out of Redis logs.
-        return "lattice:mcp:code:" + self.seal.secret("code-key", code)
+        return "warehouse:mcp:code:" + self.seal.secret("code-key", code)
 
     async def put(self, item: GrantCode) -> None:
         if self.redis is not None:

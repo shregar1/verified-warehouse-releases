@@ -1,12 +1,12 @@
 # Read document metadata through MCP
 
-The optional `document_metadata` tool returns the name, media type, size, upload time and UUID of one document. The API checks the administrator's identity, owner and tenant. The agent cannot upload documents or fetch file contents. Leave `LATTICE_DOCUMENT_READ` unset to keep the read route and tool disabled.
+The optional `document_metadata` tool returns the name, media type, size, upload time and UUID of one document. The API checks the administrator's identity, owner and tenant. The agent cannot upload documents or fetch file contents. Leave `WAREHOUSE_DOCUMENT_READ` unset to keep the read route and tool disabled.
 
 ## Configure both services
 
-Install the `mcp` extra on the MCP worker. Run `lattice-agent-key` twice in a private terminal. Keep the two raw keys in the MCP worker's secret store. Give both services the same hashes and permissions.
+Install the `mcp` extra on the MCP worker. Run `warehouse-agent-key` twice in a private terminal. Keep the two raw keys in the MCP worker's secret store. Give both services the same hashes and permissions.
 
-Set `LATTICE_CONFIG_DIR` to the directory containing `auth/agent/config.json`, for example `/etc/lattice`. Create that JSON file with the following structure.
+Set `WAREHOUSE_CONFIG_DIR` to the directory containing `auth/agent/config.json`, for example `/etc/warehouse`. Create that JSON file with the following structure.
 
 ```json
 {
@@ -23,7 +23,7 @@ Set `LATTICE_CONFIG_DIR` to the directory containing `auth/agent/config.json`, f
 
 If `MONGO_URL` is set, configuration is read from MongoDB. Use `python -m scripts.import_configs` to import the external directory into the selected database. Restart both services after changing credentials or permissions.
 
-Enable `LATTICE_DOCUMENT_READ=true` on both the API and MCP worker. The API serves `GET /api/v1/admin/document/{urn}` for authorized administrators. The MCP worker also requires the following environment settings.
+Enable `WAREHOUSE_DOCUMENT_READ=true` on both the API and MCP worker. The API serves `GET /api/v1/admin/document/{urn}` for authorized administrators. The MCP worker also requires the following environment settings.
 
 ```dotenv
 MCP_AGENT=DOCUMENT_READER
@@ -58,12 +58,12 @@ Use the actual expiry in Unix seconds. The API token must pass the API's JWT che
 
 The release bundle carries a second locked requirement set for the worker, `requirements-mcp.txt`, covered by the same manifest digest as the API's. On the worker host:
 
-1. Create the unprivileged `lattice-mcp` user and `/srv/lattice-mcp`, writable by the release operator and read-only to the service user. Install [lattice-mcp.service](../deploy/lattice-mcp.service) under `/etc/systemd/system`, reload systemd and enable it.
-2. Put the settings above in `/etc/lattice/mcp.env`, readable only by root and the release operator. Add `LATTICE_CONFIG_DIR` and exactly one unquoted line `LATTICE_STAGE=staging` or `LATTICE_STAGE=production`. The deployment refuses a stage that differs from this file.
-3. Deploy with `python3 deploy/release.py mcp /path/to/bundle --digest DIGEST --stage staging`, or choose `mcp-staging` or `mcp-production` in the [release workflow](../.github/workflows/release.yml) with self-hosted runners labeled `lattice-mcp-staging` and `lattice-mcp-production`. It verifies the bundle, installs it with hash-checked dependencies, switches `/srv/lattice-mcp/current`, restarts the unit and waits up to a minute for `GET /health` on `MCP_HOST` and `MCP_PORT`.
+1. Create the unprivileged `warehouse-mcp` user and `/srv/warehouse-mcp`, writable by the release operator and read-only to the service user. Install [warehouse-mcp.service](../deploy/warehouse-mcp.service) under `/etc/systemd/system`, reload systemd and enable it.
+2. Put the settings above in `/etc/warehouse/mcp.env`, readable only by root and the release operator. Add `WAREHOUSE_CONFIG_DIR` and exactly one unquoted line `WAREHOUSE_STAGE=staging` or `WAREHOUSE_STAGE=production`. The deployment refuses a stage that differs from this file.
+3. Deploy with `python3 deploy/release.py mcp /path/to/bundle --digest DIGEST --stage staging`, or choose `mcp-staging` or `mcp-production` in the [release workflow](../.github/workflows/release.yml) with self-hosted runners labeled `warehouse-mcp-staging` and `warehouse-mcp-production`. It verifies the bundle, installs it with hash-checked dependencies, switches `/srv/warehouse-mcp/current`, restarts the unit and waits up to a minute for `GET /health` on `MCP_HOST` and `MCP_PORT`.
 4. A failed restart or health check restores the previous installation. To go back later, run `python3 deploy/release.py rollback-mcp --stage staging` on the host.
 
-The health check confirms the worker is listening. It does not identify the running bundle, so confirm `/srv/lattice-mcp/current` after a deployment. Deploy the API first when a release changes the metadata route.
+The health check confirms the worker is listening. It does not identify the running bundle, so confirm `/srv/warehouse-mcp/current` after a deployment. Deploy the API first when a release changes the metadata route.
 
 ## Run and verify
 

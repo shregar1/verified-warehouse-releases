@@ -22,7 +22,7 @@ class RedisUtility(IUtility):
         **kwargs: Any,
     ) -> None:
         super().__init__(*args, **kwargs)
-        self.prefix = prefix or first_env("REDIS_PREFIX", default="lattice:")
+        self.prefix = prefix or first_env("REDIS_PREFIX", default="warehouse:")
         if url is None:
             url = first_env("REDIS_URL")
         self._owns_client = client is None

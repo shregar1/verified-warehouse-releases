@@ -15,7 +15,7 @@ class MongoCollection(IConstant):
 class MongoSetting(IConstant):
     URL: Final[str] = "MONGO_URL"
     DATABASE: Final[str] = "MONGO_DATABASE"
-    DEFAULT_DATABASE: Final[str] = "lattice"
+    DEFAULT_DATABASE: Final[str] = "warehouse"
     TIMEOUT_MS: Final[int] = 5000
 
     @property

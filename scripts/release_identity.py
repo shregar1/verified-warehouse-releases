@@ -12,7 +12,7 @@ from utilities.request.client import route_path
 
 
 def installed_digest() -> str | None:
-    marker = Path(sys.prefix) / "lattice-release.sha256"
+    marker = Path(sys.prefix) / "warehouse-release.sha256"
     if not marker.exists():
         return None
     digest = marker.read_text(encoding="ascii").strip()
@@ -46,8 +46,8 @@ class ReleaseIdentity:
             if message["type"] == "http.response.start" and message["status"] == 200:
                 headers = MutableHeaders(scope=message)
                 headers["cache-control"] = "no-store"
-                headers["x-lattice-stage"] = self.stage
-                headers["x-lattice-release"] = self.digest
+                headers["x-warehouse-stage"] = self.stage
+                headers["x-warehouse-release"] = self.digest
             await send(message)
 
         await self.app(scope, receive, identify)

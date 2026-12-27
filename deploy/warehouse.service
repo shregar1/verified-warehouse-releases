@@ -1,0 +1,22 @@
+[Unit]
+Description=Warehouse document API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=warehouse
+Group=warehouse
+EnvironmentFile=/etc/warehouse/runtime.env
+WorkingDirectory=/srv/warehouse/current
+ExecStart=/srv/warehouse/current/bin/python -I -m uvicorn --factory scripts.verify_release:production_app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log --timeout-graceful-shutdown 45
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=55
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

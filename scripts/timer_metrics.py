@@ -13,12 +13,12 @@ def publish(directory: Path, timer: str, result: str) -> None:
     # Node Exporter can read the two numeric samples without access to the
     # backup or the service environment. It only collects complete .prom files.
     samples = (
-        "# HELP lattice_timer_last_completion_timestamp_seconds Unix timestamp of the last completed run.\n"
-        "# TYPE lattice_timer_last_completion_timestamp_seconds gauge\n"
-        f'lattice_timer_last_completion_timestamp_seconds{{timer="{timer}"}} {int(time())}\n'
-        "# HELP lattice_timer_success Whether the last completed run succeeded.\n"
-        "# TYPE lattice_timer_success gauge\n"
-        f'lattice_timer_success{{timer="{timer}"}} {int(result == "success")}\n'
+        "# HELP warehouse_timer_last_completion_timestamp_seconds Unix timestamp of the last completed run.\n"
+        "# TYPE warehouse_timer_last_completion_timestamp_seconds gauge\n"
+        f'warehouse_timer_last_completion_timestamp_seconds{{timer="{timer}"}} {int(time())}\n'
+        "# HELP warehouse_timer_success Whether the last completed run succeeded.\n"
+        "# TYPE warehouse_timer_success gauge\n"
+        f'warehouse_timer_success{{timer="{timer}"}} {int(result == "success")}\n'
     )
     with NamedTemporaryFile(dir=directory, mode="w", encoding="ascii", delete=False) as stream:
         temporary = Path(stream.name)
@@ -26,7 +26,7 @@ def publish(directory: Path, timer: str, result: str) -> None:
             stream.write(samples)
             stream.flush()
             temporary.chmod(0o644)
-            temporary.replace(directory / f"lattice_{timer}.prom")
+            temporary.replace(directory / f"warehouse_{timer}.prom")
         finally:
             temporary.unlink(missing_ok=True)
 

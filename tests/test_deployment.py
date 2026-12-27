@@ -15,14 +15,14 @@ def candidate(root: Path, name: str):
     destination = root / name
     (destination / "bin").mkdir(parents=True)
     (destination / "bin/python").touch()
-    (destination / "lattice-release.sha256").write_text("a" * 64)
+    (destination / "warehouse-release.sha256").write_text("a" * 64)
     return destination
 
 
 @pytest.fixture
 def staging_host(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "CONFIG", tmp_path)
-    (tmp_path / "runtime.env").write_text("LATTICE_STAGE=staging\n")
+    (tmp_path / "runtime.env").write_text("WAREHOUSE_STAGE=staging\n")
 
 
 @pytest.mark.parametrize("stage", ["restart", "smoke", "success"])
@@ -59,7 +59,12 @@ def test_activation_failure_restores_last_release(tmp_path, monkeypatch, stage, 
 def test_checksum_mismatch_never_installs(tmp_path, monkeypatch):
     installer = Mock()
     monkeypatch.setattr(release, "run", installer)
-    for file in ["lattice_py-0.1-py3-none-any.whl", "SHA256SUMS", "requirements.txt", "requirements-mcp.txt"]:
+    for file in [
+        "verified_warehouse-0.1-py3-none-any.whl",
+        "SHA256SUMS",
+        "requirements.txt",
+        "requirements-mcp.txt",
+    ]:
         (tmp_path / file).write_text("wrong")
     with pytest.raises(ValueError, match="checksum"):
         release.install(tmp_path, tmp_path)
@@ -67,12 +72,12 @@ def test_checksum_mismatch_never_installs(tmp_path, monkeypatch):
 
 
 def test_production_preflight_requires_explicit_settings(monkeypatch):
-    monkeypatch.setenv("LATTICE_ENV", "development")
+    monkeypatch.setenv("WAREHOUSE_ENV", "development")
     with pytest.raises(RuntimeError, match="production"):
         production_settings()
     for key, value in {
-        "LATTICE_ENV": "production",
-        "LATTICE_STAGE": "production",
+        "WAREHOUSE_ENV": "production",
+        "WAREHOUSE_STAGE": "production",
         "DATABASE_URL": "postgresql://unused/test",
         "STORAGE_BUCKET": "test",
         "JWT_SECRET": "a" * 40,
@@ -92,14 +97,14 @@ def test_production_preflight_requires_explicit_settings(monkeypatch):
 
 
 def test_staging_checks_refuse_live_host_or_plaintext(monkeypatch):
-    monkeypatch.setenv("LATTICE_STAGE", "production")
+    monkeypatch.setenv("WAREHOUSE_STAGE", "production")
     with pytest.raises(RuntimeError, match="staging"):
         staging_url()
-    monkeypatch.setenv("LATTICE_STAGE", "staging")
-    monkeypatch.setenv("LATTICE_INGRESS_URL", "http://staging.example.test")
+    monkeypatch.setenv("WAREHOUSE_STAGE", "staging")
+    monkeypatch.setenv("WAREHOUSE_INGRESS_URL", "http://staging.example.test")
     with pytest.raises(RuntimeError, match="HTTPS"):
         staging_url()
-    monkeypatch.setenv("LATTICE_INGRESS_URL", "https://staging.example.test/prefix/")
+    monkeypatch.setenv("WAREHOUSE_INGRESS_URL", "https://staging.example.test/prefix/")
     monkeypatch.delenv("STAGING_BASE_URL", raising=False)
     assert staging_url() == "https://staging.example.test/prefix"
     monkeypatch.setenv("STAGING_BASE_URL", "https://wrong.example.test/prefix")
@@ -114,14 +119,14 @@ async def test_bad_readback_still_cleans_up_temporary_object():
     with pytest.raises(RuntimeError, match="mismatch"):
         await storage_roundtrip(storage)
     key = storage.upload_bytes.await_args.args[0]
-    assert key.startswith("_lattice_checks/")
+    assert key.startswith("_warehouse_checks/")
     storage.delete_object.assert_awaited_once_with(key)
 
 
 def test_release_rejects_self_consistent_bundle_with_wrong_external_digest(tmp_path, monkeypatch):
     installer = Mock()
     monkeypatch.setattr(release, "run", installer)
-    files = ["lattice_py-0.1-py3-none-any.whl", "requirements.txt", "requirements-mcp.txt"]
+    files = ["verified_warehouse-0.1-py3-none-any.whl", "requirements.txt", "requirements-mcp.txt"]
     for file in files:
         (tmp_path / file).write_bytes(b"example")
     manifest = "".join(f"{sha256(b'example').hexdigest()}  {name}\n" for name in files)
@@ -143,7 +148,7 @@ def test_rollback_refuses_stage_mismatch_before_switch(tmp_path, monkeypatch, st
     with pytest.raises(ValueError, match="Host stage"):
         release.activate(tmp_path, old, "production", lambda: None)
     verify.assert_not_called()
-    (old / "lattice-release.sha256").unlink()
+    (old / "warehouse-release.sha256").unlink()
     with pytest.raises(ValueError, match="managed"):
         release.activate(tmp_path, old, "staging", lambda: None)
     verify.assert_not_called()
@@ -154,7 +159,7 @@ def test_rollback_refuses_stage_mismatch_before_switch(tmp_path, monkeypatch, st
 def test_bundle_without_the_mcp_requirements_never_installs(tmp_path, monkeypatch):
     installer = Mock()
     monkeypatch.setattr(release, "run", installer)
-    files = ["lattice_py-0.1-py3-none-any.whl", "requirements.txt"]
+    files = ["verified_warehouse-0.1-py3-none-any.whl", "requirements.txt"]
     for file in files:
         (tmp_path / file).write_bytes(b"example")
     (tmp_path / "SHA256SUMS").write_text(
@@ -168,7 +173,7 @@ def test_bundle_without_the_mcp_requirements_never_installs(tmp_path, monkeypatc
 @pytest.mark.parametrize("healthy", [True, False])
 def test_mcp_activation_checks_stage_and_restores_last_release(tmp_path, monkeypatch, healthy):
     monkeypatch.setattr(release, "CONFIG", tmp_path)
-    (tmp_path / "mcp.env").write_text("LATTICE_STAGE=staging\nMCP_PORT=8123\n")
+    (tmp_path / "mcp.env").write_text("WAREHOUSE_STAGE=staging\nMCP_PORT=8123\n")
     assert release.mcp_health_url() == "http://127.0.0.1:8123/health"
     old = candidate(tmp_path, "old")
     new = candidate(tmp_path, "new")
@@ -197,9 +202,9 @@ def test_mcp_activation_checks_stage_and_restores_last_release(tmp_path, monkeyp
 
 
 def test_mcp_service_runs_the_managed_release():
-    unit = (Path(__file__).resolve().parents[1] / "deploy" / "lattice-mcp.service").read_text()
-    assert "ExecStart=/srv/lattice-mcp/current/bin/python -I -m mcp_server\n" in unit
-    assert "EnvironmentFile=/etc/lattice/mcp.env\n" in unit and "User=lattice-mcp\n" in unit
+    unit = (Path(__file__).resolve().parents[1] / "deploy" / "warehouse-mcp.service").read_text()
+    assert "ExecStart=/srv/warehouse-mcp/current/bin/python -I -m mcp_server\n" in unit
+    assert "EnvironmentFile=/etc/warehouse/mcp.env\n" in unit and "User=warehouse-mcp\n" in unit
 
 
 def test_running_service_must_be_active_after_check(tmp_path, monkeypatch):
@@ -209,7 +214,7 @@ def test_running_service_must_be_active_after_check(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "verify", verify)
     release.restart(tmp_path, "production")
     verify.assert_called_once_with(tmp_path, "production", "running")
-    assert run.call_args.args == ("systemctl", "is-active", "--quiet", "lattice.service")
+    assert run.call_args.args == ("systemctl", "is-active", "--quiet", "warehouse.service")
 
 
 @pytest.mark.asyncio
@@ -217,7 +222,7 @@ async def test_ready_exposes_boot_identity_only_to_authorized_checks(monkeypatch
     settings = Settings(metrics_token="m" * 40, local_directory=tmp_path)
     monkeypatch.setattr(verify_release, "production_settings", lambda: settings)
     monkeypatch.setattr(verify_release, "installed_digest", lambda: "a" * 64)
-    monkeypatch.setenv("LATTICE_STAGE", "staging")
+    monkeypatch.setenv("WAREHOUSE_STAGE", "staging")
     app = verify_release.production_app()
     async with (
         app.router.lifespan_context(app),
@@ -226,12 +231,14 @@ async def test_ready_exposes_boot_identity_only_to_authorized_checks(monkeypatch
         for token in ("", "wrong"):
             response = await client.get("/ready", headers=verify_release.bearer(token))
             assert response.status_code == 200
-            assert "x-lattice-stage" not in response.headers and "x-lattice-release" not in response.headers
+            assert (
+                "x-warehouse-stage" not in response.headers and "x-warehouse-release" not in response.headers
+            )
         await verify_release.verify_identity(client, settings)
-        monkeypatch.setenv("LATTICE_STAGE", "production")
+        monkeypatch.setenv("WAREHOUSE_STAGE", "production")
         with pytest.raises(RuntimeError, match="digest"):
             await verify_release.verify_identity(client, settings)
-        monkeypatch.setenv("LATTICE_STAGE", "staging")
+        monkeypatch.setenv("WAREHOUSE_STAGE", "staging")
         monkeypatch.setattr(verify_release, "installed_digest", lambda: "b" * 64)
         with pytest.raises(RuntimeError, match="digest"):
             await verify_release.verify_identity(client, settings)
@@ -240,8 +247,8 @@ async def test_ready_exposes_boot_identity_only_to_authorized_checks(monkeypatch
 @pytest.mark.asyncio
 async def test_missing_identity_stops_staging_before_credentials_or_writes(monkeypatch, tmp_path):
     settings = Settings(metrics_token="m" * 40, local_directory=tmp_path)
-    monkeypatch.setenv("LATTICE_STAGE", "staging")
-    monkeypatch.setenv("LATTICE_INGRESS_URL", "https://ingress.example.test/app")
+    monkeypatch.setenv("WAREHOUSE_STAGE", "staging")
+    monkeypatch.setenv("WAREHOUSE_INGRESS_URL", "https://ingress.example.test/app")
     monkeypatch.delenv("STAGING_BASE_URL", raising=False)
     monkeypatch.setenv("STAGING_ADMIN_TOKEN", "administrator")
     monkeypatch.setenv("STAGING_USER_TOKEN", "regular-user")
@@ -272,15 +279,15 @@ async def test_missing_identity_stops_staging_before_credentials_or_writes(monke
 async def test_running_checks_loopback_and_prefixed_ingress_without_proxy_or_redirects(monkeypatch):
     requests = []
     settings = Settings(metrics_token="m" * 40)
-    monkeypatch.setenv("LATTICE_STAGE", "production")
-    monkeypatch.setenv("LATTICE_INGRESS_URL", "https://ingress.example.test/api")
+    monkeypatch.setenv("WAREHOUSE_STAGE", "production")
+    monkeypatch.setenv("WAREHOUSE_INGRESS_URL", "https://ingress.example.test/api")
     monkeypatch.setattr(verify_release, "installed_digest", lambda: "d" * 64)
 
     def handler(request):
         requests.append(str(request.url))
         return httpx.Response(
             200,
-            headers={"X-Lattice-Stage": "production", "X-Lattice-Release": "d" * 64},
+            headers={"X-Warehouse-Stage": "production", "X-Warehouse-Release": "d" * 64},
         )
 
     client = httpx.AsyncClient

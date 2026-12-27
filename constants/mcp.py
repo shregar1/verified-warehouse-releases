@@ -20,8 +20,8 @@ class MCPSetting(IConstant):
 
 
 class MCP(IConstant):
-    NAME: Final[str] = "lattice"
-    TITLE: Final[str] = "Lattice"
+    NAME: Final[str] = "warehouse"
+    TITLE: Final[str] = "Warehouse"
     PATH: Final[str] = "/mcp"
     SIGN_IN_PATH: Final[str] = "/sign-in"
     HEALTH_PATH: Final[str] = "/health"

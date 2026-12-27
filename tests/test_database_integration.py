@@ -1,4 +1,4 @@
-"""Set LATTICE_TEST_DATABASE_URL to a disposable PostgreSQL database. Never uses DATABASE_URL."""
+"""Set WAREHOUSE_TEST_DATABASE_URL to a disposable PostgreSQL database. Never uses DATABASE_URL."""
 
 import asyncio
 import os
@@ -18,7 +18,7 @@ from tests.test_database import Line
 from utilities.database.postgres import PostgresDatabaseUtility
 from utilities.request.context import clear_request_context, set_request_context
 
-URL = os.environ.get("LATTICE_TEST_DATABASE_URL")
+URL = os.environ.get("WAREHOUSE_TEST_DATABASE_URL")
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(not URL, reason="No disposable PostgreSQL configured")]
 
 
@@ -214,7 +214,7 @@ async def test_reader_role_cannot_pass_readiness(database):
     await migrations.migrate(database)
     repo = UploadRepository(postgres_database=database)
     # Roll back both the generated role and its grants.
-    reader = "lattice_reader_" + uuid4().hex
+    reader = "warehouse_reader_" + uuid4().hex
     async with database.transaction() as conn:
         await conn.exec_driver_sql(f"CREATE ROLE {reader} NOLOGIN")
         await conn.exec_driver_sql(f"GRANT SELECT ON public.document, public.upload_attempt TO {reader}")

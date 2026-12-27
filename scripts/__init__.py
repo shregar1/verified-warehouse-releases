@@ -1,1 +1,1 @@
-"""Command-line tools shipped with Lattice."""
+"""Command-line tools shipped with Warehouse."""

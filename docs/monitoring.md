@@ -1,32 +1,32 @@
 # Monitor the API
 
 1. Give each API process a dedicated `METRICS_TOKEN` of at least 32 non-whitespace ASCII characters. Use a separate secret from the JWT keys. The example uses the same metrics token across replicas. With this option enabled, `GET /metrics` requires `Authorization: Bearer <token>` and rejects other credentials with 401.
-2. Mount the raw token read-only at `/run/secrets/lattice_metrics_token` in Prometheus. Copy the [scrape job](../deploy/monitoring/prometheus.yml) and [alert rules](../deploy/monitoring/lattice.rules.yml). Replace the example hosts with private HTTPS endpoints, one per worker. Counters live in each process, so a load-balanced scrape mixes unrelated samples. Include any ASGI mount prefix in `metrics_path`.
-3. Configure a separate checker to request `GET /ready` on every worker every 15 seconds with a timeout above three seconds. Every completed check updates `lattice_readiness_last_check_timestamp_seconds`, including a 503. It starts at zero. An absent or over-90-second-old heartbeat for one minute triggers an alert. Any caller can advance this timestamp, so also monitor the external checker's own availability. Keep `GET /health` for liveness.
-4. Set up the scheduled job targets below. Run `promtool check config prometheus.yml` in the Prometheus configuration directory, reload the configuration, and confirm `up{job="lattice-api"}` is 1 for each worker. Route the `critical` and `warning` severity labels through Alertmanager.
-5. Import the [Grafana dashboard](../deploy/monitoring/lattice-dashboard.json) and select your Prometheus data source. Keep the job name `lattice-api` or update its selectors in both files. The pool panel requires PostgreSQL.
+2. Mount the raw token read-only at `/run/secrets/warehouse_metrics_token` in Prometheus. Copy the [scrape job](../deploy/monitoring/prometheus.yml) and [alert rules](../deploy/monitoring/warehouse.rules.yml). Replace the example hosts with private HTTPS endpoints, one per worker. Counters live in each process, so a load-balanced scrape mixes unrelated samples. Include any ASGI mount prefix in `metrics_path`.
+3. Configure a separate checker to request `GET /ready` on every worker every 15 seconds with a timeout above three seconds. Every completed check updates `warehouse_readiness_last_check_timestamp_seconds`, including a 503. It starts at zero. An absent or over-90-second-old heartbeat for one minute triggers an alert. Any caller can advance this timestamp, so also monitor the external checker's own availability. Keep `GET /health` for liveness.
+4. Set up the scheduled job targets below. Run `promtool check config prometheus.yml` in the Prometheus configuration directory, reload the configuration, and confirm `up{job="warehouse-api"}` is 1 for each worker. Route the `critical` and `warning` severity labels through Alertmanager.
+5. Import the [Grafana dashboard](../deploy/monitoring/warehouse-dashboard.json) and select your Prometheus data source. Keep the job name `warehouse-api` or update its selectors in both files. The pool panel requires PostgreSQL.
 
 ## Monitor the daily jobs
 
-The [backup](../deploy/lattice-backup.service), [reconciliation](../deploy/lattice-reconcile.service) and [log retention](../deploy/lattice-prune.service) units publish the last completion time and success flag from systemd's `SERVICE_RESULT` after each run. Each service writes a separate, atomically replaced `.prom` file under its own `StateDirectory`. These files contain only numeric samples and fixed job names. Keep backup data and service secrets private.
+The [backup](../deploy/warehouse-backup.service), [reconciliation](../deploy/warehouse-reconcile.service) and [log retention](../deploy/warehouse-prune.service) units publish the last completion time and success flag from systemd's `SERVICE_RESULT` after each run. Each service writes a separate, atomically replaced `.prom` file under its own `StateDirectory`. These files contain only numeric samples and fixed job names. Keep backup data and service secrets private.
 
 1. On each host running both timers, configure Node Exporter's textfile collector with `--collector.textfile.directory=/var/lib/node_exporter/textfile_collector`. Make these links in that directory and grant the collector read access.
 
    ```sh
-   ln -s /var/lib/lattice-metrics/backup/lattice_backup.prom lattice_backup.prom
-   ln -s /var/lib/lattice-metrics/reconcile/lattice_reconcile.prom lattice_reconcile.prom
-   ln -s /var/lib/lattice-metrics/prune/lattice_prune.prom lattice_prune.prom
+   ln -s /var/lib/warehouse-metrics/backup/warehouse_backup.prom warehouse_backup.prom
+   ln -s /var/lib/warehouse-metrics/reconcile/warehouse_reconcile.prom warehouse_reconcile.prom
+   ln -s /var/lib/warehouse-metrics/prune/warehouse_prune.prom warehouse_prune.prom
    ```
 
-2. Replace the `lattice-jobs` scrape target with the private, TLS-protected exporter endpoint. Verify both jobs have completed at least once and `lattice_timer_success{job="lattice-jobs"}` reports 1 for each. If you use another scheduler, publish the same two gauges or omit the `lattice-jobs` scrape job and alert group together.
-3. A failed job alerts immediately after scraping. A missing exporter or incomplete pair of backup and reconciliation result files alerts after five minutes. The retention job is covered by the failure and overdue alerts once it has run. A completion older than 26 hours alerts even if the last run succeeded. Inspect `journalctl -u lattice-backup.service` or `journalctl -u lattice-reconcile.service` and confirm the next run succeeds. Reconciliation reports unresolved attempts as failures.
+2. Replace the `warehouse-jobs` scrape target with the private, TLS-protected exporter endpoint. Verify both jobs have completed at least once and `warehouse_timer_success{job="warehouse-jobs"}` reports 1 for each. If you use another scheduler, publish the same two gauges or omit the `warehouse-jobs` scrape job and alert group together.
+3. A failed job alerts immediately after scraping. A missing exporter or incomplete pair of backup and reconciliation result files alerts after five minutes. The retention job is covered by the failure and overdue alerts once it has run. A completion older than 26 hours alerts even if the last run succeeded. Inspect `journalctl -u warehouse-backup.service` or `journalctl -u warehouse-reconcile.service` and confirm the next run succeeds. Reconciliation reports unresolved attempts as failures.
 
-Run `promtool test rules lattice.rules.test.yml` from `deploy/monitoring` to check probe and timer alert transitions.
+Run `promtool test rules warehouse.rules.test.yml` from `deploy/monitoring` to check probe and timer alert transitions.
 
 ## Respond to alerts
 
 - **Upload cleanup or uncertain commit** — Check the affected database and bucket. Run `python -m scripts.reconcile_uploads` for a read-only report. Verify committed metadata before deleting anything. A recent attempt may still be inside the cleanup grace period.
-- **Stale blacklist** — Restore MongoDB reads. Verify `lattice_blacklist_ready` returns to 1 and the snapshot age drops below `BLACKLIST_MAX_STALE_SECONDS`.
+- **Stale blacklist** — Restore MongoDB reads. Verify `warehouse_blacklist_ready` returns to 1 and the snapshot age drops below `BLACKLIST_MAX_STALE_SECONDS`.
 - **Scanner failure** — Check the clamd socket and service. Scanner rejections count blocked files separately.
 - **Staff audit write failed** — Admin metadata reads return 500 until audit rows commit. Check PostgreSQL and the runtime role's INSERT on `public.staff_access_log`.
 - **Transaction log dropped** — Summaries were lost to a full queue, a database error or a shutdown timeout. Check PostgreSQL and pool saturation. The stderr line for each request still exists for the gap.

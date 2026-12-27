@@ -16,6 +16,6 @@ async def verify_quotas(settings: Settings) -> None:
 
     try:
         async with asyncio.timeout(8), client() as first, client() as second:
-            await probe_shared_quota(first, second, first_env("REDIS_PREFIX", default="lattice:"))
+            await probe_shared_quota(first, second, first_env("REDIS_PREFIX", default="warehouse:"))
     except (RedisError, TimeoutError) as exc:
         raise RuntimeError(f"Shared quota preflight failed ({type(exc).__name__})") from None

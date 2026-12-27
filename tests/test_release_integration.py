@@ -39,7 +39,7 @@ class Bucket:
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(
-    not (os.getenv("LATTICE_TEST_DATABASE_URL") and os.getenv("LATTICE_TEST_REDIS_URL")),
+    not (os.getenv("WAREHOUSE_TEST_DATABASE_URL") and os.getenv("WAREHOUSE_TEST_REDIS_URL")),
     reason="Needs disposable PostgreSQL and Redis",
 )
 async def test_staging_rehearsal_with_mounted_api(monkeypatch):
@@ -48,16 +48,16 @@ async def test_staging_rehearsal_with_mounted_api(monkeypatch):
     monkeypatch.setenv("REDIS_PREFIX", f"release:{uuid4()}:")
     settings = Settings(
         environment="production",
-        database_url=os.environ["LATTICE_TEST_DATABASE_URL"],
-        rate_limit_url=os.environ["LATTICE_TEST_REDIS_URL"],
+        database_url=os.environ["WAREHOUSE_TEST_DATABASE_URL"],
+        rate_limit_url=os.environ["WAREHOUSE_TEST_REDIS_URL"],
         jwt_secret=secrets.token_urlsafe(48),
         refresh_secret=secrets.token_urlsafe(48),
         metrics_token=secrets.token_urlsafe(48),
         bucket="test",
         document_read=True,
     )
-    monkeypatch.setenv("LATTICE_STAGE", "staging")
-    monkeypatch.setenv("LATTICE_INGRESS_URL", "https://local.test/lattice")
+    monkeypatch.setenv("WAREHOUSE_STAGE", "staging")
+    monkeypatch.setenv("WAREHOUSE_INGRESS_URL", "https://local.test/warehouse")
     monkeypatch.setattr(verify_release, "installed_digest", lambda: "a" * 64)
     monkeypatch.setattr(verify_release, "production_settings", lambda: settings)
     target = verify_release.production_app()
@@ -78,7 +78,7 @@ async def test_staging_rehearsal_with_mounted_api(monkeypatch):
 
         def client(**kwargs):
             return httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=target, root_path="/lattice"), **kwargs
+                transport=httpx.ASGITransport(app=target, root_path="/warehouse"), **kwargs
             )
 
         monkeypatch.setattr(verify_release, "httpx", SimpleNamespace(AsyncClient=client))

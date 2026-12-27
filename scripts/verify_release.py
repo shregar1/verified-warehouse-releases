@@ -30,7 +30,7 @@ from utilities.storage.s3 import S3StorageUtility
 def production_settings() -> Settings:
     settings = Settings.from_env()
     if settings.environment != "production" or not settings.metrics_token:
-        raise RuntimeError("Release requires LATTICE_ENV=production and METRICS_TOKEN")
+        raise RuntimeError("Release requires WAREHOUSE_ENV=production and METRICS_TOKEN")
     if not settings.rate_limit_url:
         raise RuntimeError("Set shared REDIS_URL or RATE_LIMIT_REDIS_URL for the release")
     if os.getenv("DOCUMENT_SCAN_POLICY") not in {"required", "private-only"}:
@@ -39,8 +39,8 @@ def production_settings() -> Settings:
         raise RuntimeError("Scanning requires CLAMD_SOCKET")
     if os.getenv("STORAGE_PUBLIC_BASE_URL") or os.getenv("R2_PUBLIC_BASE_URL"):
         raise RuntimeError("Use a private bucket for documents")
-    if os.getenv("LATTICE_STAGE") not in {"staging", "production"}:
-        raise RuntimeError("Set LATTICE_STAGE to staging or production")
+    if os.getenv("WAREHOUSE_STAGE") not in {"staging", "production"}:
+        raise RuntimeError("Set WAREHOUSE_STAGE to staging or production")
     return replace(settings, database_url=postgres_url(settings.database_url))
 
 
@@ -51,13 +51,13 @@ def production_app():
     digest = installed_digest()
     if digest:
         app.add_middleware(
-            ReleaseIdentity, stage=os.environ["LATTICE_STAGE"], digest=digest, token=settings.metrics_token
+            ReleaseIdentity, stage=os.environ["WAREHOUSE_STAGE"], digest=digest, token=settings.metrics_token
         )
     return app
 
 
 async def storage_roundtrip(storage: S3StorageUtility) -> None:
-    key = f"_lattice_checks/{uuid4()}"
+    key = f"_warehouse_checks/{uuid4()}"
     content = secrets.token_bytes(32)
     try:
         await storage.upload_bytes(key, content, "application/octet-stream")
@@ -97,7 +97,7 @@ def bearer(token: str) -> dict[str, str]:
 
 
 def ingress_url() -> str:
-    url = os.getenv("LATTICE_INGRESS_URL", "")
+    url = os.getenv("WAREHOUSE_INGRESS_URL", "")
     target = urlsplit(url)
     if (
         not target.hostname
@@ -112,12 +112,12 @@ def ingress_url() -> str:
             and not (target.scheme == "http" and target.hostname in {"localhost", "127.0.0.1", "::1"})
         )
     ):
-        raise RuntimeError("Use a trusted HTTPS LATTICE_INGRESS_URL or loopback")
+        raise RuntimeError("Use a trusted HTTPS WAREHOUSE_INGRESS_URL or loopback")
     return url.rstrip("/")
 
 
 def staging_url() -> str:
-    if os.getenv("LATTICE_STAGE") != "staging":
+    if os.getenv("WAREHOUSE_STAGE") != "staging":
         raise RuntimeError("Write tests require a staging deployment")
     url = ingress_url()
     if os.getenv("STAGING_BASE_URL", url).rstrip("/") != url:
@@ -134,8 +134,8 @@ async def verify_identity(client: httpx.AsyncClient, settings: Settings) -> None
     )
     expect(response, 200)
     if (
-        response.headers.get("x-lattice-stage") != os.environ["LATTICE_STAGE"]
-        or response.headers.get("x-lattice-release") != digest
+        response.headers.get("x-warehouse-stage") != os.environ["WAREHOUSE_STAGE"]
+        or response.headers.get("x-warehouse-release") != digest
     ):
         raise RuntimeError("Running stage or bundle digest does not match the selected release")
 
@@ -279,12 +279,12 @@ async def main() -> None:
         if not args.env_file.is_file():
             parser.error("Environment file missing")
         runtime = dotenv_values(args.env_file, interpolate=False)
-        if args.stage and runtime.get("LATTICE_STAGE") != args.stage:
+        if args.stage and runtime.get("WAREHOUSE_STAGE") != args.stage:
             parser.error("Deployment stage does not match configured host file")
-        if not runtime.get("LATTICE_INGRESS_URL"):
-            parser.error("Missing LATTICE_INGRESS_URL")
+        if not runtime.get("WAREHOUSE_INGRESS_URL"):
+            parser.error("Missing WAREHOUSE_INGRESS_URL")
         load_dotenv(args.env_file, override=True, interpolate=False)
-    if args.stage and os.getenv("LATTICE_STAGE") != args.stage:
+    if args.stage and os.getenv("WAREHOUSE_STAGE") != args.stage:
         parser.error("Deployment stage does not match configured host")
     if args.staging_file:
         if args.action not in {"smoke", "load"}:

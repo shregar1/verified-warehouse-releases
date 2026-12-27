@@ -42,7 +42,7 @@ jobs:
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: lattice-wheel
+          name: warehouse-wheel
           path: ${{ runner.temp }}/bundle/
           if-no-files-found: error
 
@@ -57,12 +57,12 @@ jobs:
       postgres:
         image: postgres:17-alpine
         env:
-          POSTGRES_DB: lattice_test
-          POSTGRES_USER: lattice
+          POSTGRES_DB: warehouse_test
+          POSTGRES_USER: warehouse
           POSTGRES_PASSWORD: disposable
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U lattice -d lattice_test"
+          --health-cmd "pg_isready -U warehouse -d warehouse_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
       redis:
         image: redis:7-alpine
@@ -71,8 +71,8 @@ jobs:
           --health-cmd "redis-cli ping"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      LATTICE_TEST_DATABASE_URL: postgresql://lattice:disposable@localhost:5432/lattice_test
-      LATTICE_TEST_REDIS_URL: redis://localhost:6379/0
+      WAREHOUSE_TEST_DATABASE_URL: postgresql://warehouse:disposable@localhost:5432/warehouse_test
+      WAREHOUSE_TEST_REDIS_URL: redis://localhost:6379/0
       UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -82,7 +82,7 @@ jobs:
       - run: python -m pip install uv==0.11.6
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: lattice-wheel
+          name: warehouse-wheel
           path: ${{ runner.temp }}/bundle
       - name: Install the candidate wheel with all SDKs
         env:
@@ -120,7 +120,7 @@ jobs:
           "$RUNNER_TEMP/dev/bin/python" -m pytest -q
       - name: Check alert rules
         if: matrix.python == '3.13'
-        run: docker run --rm -v "$PWD/deploy/monitoring:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check rules /rules/lattice.rules.yml
+        run: docker run --rm -v "$PWD/deploy/monitoring:/rules:ro" --entrypoint /bin/promtool prom/prometheus:v3.5.0 check rules /rules/warehouse.rules.yml
       - name: Test alert rules
         if: matrix.python == '3.13'
-        run: docker run --rm -v "$PWD/deploy/monitoring:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules lattice.rules.test.yml
+        run: docker run --rm -v "$PWD/deploy/monitoring:/rules:ro" -w /rules --entrypoint /bin/promtool prom/prometheus:v3.5.0 test rules warehouse.rules.test.yml

@@ -14,7 +14,7 @@ def migration_url(migration: Path, runtime: Path, stage: str) -> str:
     """Validate both files without accepting missing values from the operator's environment."""
     config = dotenv_values(migration, interpolate=False)
     host = dotenv_values(runtime, interpolate=False)
-    if config.get("LATTICE_STAGE") != stage or host.get("LATTICE_STAGE") != stage:
+    if config.get("WAREHOUSE_STAGE") != stage or host.get("WAREHOUSE_STAGE") != stage:
         raise ValueError("Migration and runtime settings must identify the selected stage")
     url = config.get("DATABASE_URL")
     target = host.get("DATABASE_URL")
@@ -34,7 +34,7 @@ async def main() -> None:
             parser.error("Provide --env-file, --runtime-file and --stage together")
         url = migration_url(args.env_file, args.runtime_file, args.stage)
     else:
-        load_dotenv()
+        load_dotenv(Path.cwd() / ".env")
         url = postgres_url(os.getenv("DATABASE_URL", ""))
     database = PostgresDatabaseUtility(url=url)
     try:

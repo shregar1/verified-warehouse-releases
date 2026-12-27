@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from sqlalchemy import text
@@ -44,7 +45,7 @@ async def main() -> None:
     options = parser.parse_args()
     if options.days < 1 or (options.staff_days is not None and options.staff_days < 1):
         parser.error("Retention must be at least one day")
-    load_dotenv()
+    load_dotenv(Path.cwd() / ".env")
     url = os.getenv("DATABASE_URL")
     if not url:
         parser.error("Set DATABASE_URL before pruning logs")

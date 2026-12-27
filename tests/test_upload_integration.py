@@ -17,7 +17,7 @@ from migrations import migrate
 from models.document import Document
 from tests.test_upload import Storage
 
-URL = os.getenv("LATTICE_TEST_DATABASE_URL")
+URL = os.getenv("WAREHOUSE_TEST_DATABASE_URL")
 
 
 @pytest.mark.skipif(not URL, reason="No disposable PostgreSQL configured")
