@@ -1,0 +1,21 @@
+[Unit]
+# Whether the release in /srv/warehouse/%i can open the warehouse catalog. deploy/release.py starts it,
+# with warehouse.service stopped, before it starts an earlier release.
+Description=Warehouse catalog check of release %i
+
+[Service]
+Type=oneshot
+User=warehouse
+Group=warehouse
+EnvironmentFile=/etc/warehouse/runtime.env
+Environment=HOME=/var/lib/warehouse
+Environment=WAREHOUSE_ENV=production
+WorkingDirectory=/srv/warehouse/%i
+ExecStart=/srv/warehouse/%i/bin/python -I -m scripts.init --check
+StateDirectory=warehouse
+TimeoutStartSec=300
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077

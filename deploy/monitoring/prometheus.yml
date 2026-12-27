@@ -1,4 +1,4 @@
-# Merge these sections into your Prometheus config. Point each target at one worker.
+# Merge these sections into your Prometheus config. The warehouse has one coordinator: one target each.
 rule_files:
   - warehouse.rules.yml
 
@@ -13,10 +13,9 @@ scrape_configs:
       credentials_file: /run/secrets/warehouse_metrics_token
     static_configs:
       - targets:
-          - api-1.internal.example:8443
-          - api-2.internal.example:8443
+          - warehouse.internal.example:8443
 
-  # Node Exporter targets on hosts running both daily systemd timers.
+  # Node Exporter targets on hosts running the daily prune timer.
   - job_name: warehouse-jobs
     scrape_interval: 1m
     scheme: https

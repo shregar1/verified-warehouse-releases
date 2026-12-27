@@ -1,13 +1,35 @@
 import asyncio
+import json
+import re
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+import yaml
 
 from application import create_app
 from configurations.runtime import Settings
+from constants.warehouse import RunKind
 from scripts import timer_metrics
+
+MONITORING = Path(__file__).resolve().parents[1] / "deploy" / "monitoring"
+# What a coordinator with a warehouse exports besides the counters (design section 8).
+WAREHOUSE_GAUGES = frozenset(
+    f"warehouse_{name}"
+    for name in (
+        "active_release_sequence",
+        "active_release_age_seconds",
+        "gate_state",
+        "run_in_progress",
+        "database_bytes",
+        "wal_bytes",
+        "disk_free_bytes",
+        "artifact_tables",
+        "pins",
+        "last_success_timestamp_seconds",
+    )
+)
 
 
 @pytest.mark.asyncio
@@ -104,3 +126,88 @@ def test_failed_timer_metric_publication_preserves_previous_snapshot(tmp_path, m
         timer_metrics.publish(tmp_path, "prune", "timeout")
     assert list(tmp_path.iterdir()) == [path]
     assert path.read_bytes() == previous
+
+
+def rules() -> dict[str, dict]:
+    groups = yaml.safe_load((MONITORING / "warehouse.rules.yml").read_text())["groups"]
+    return {rule["alert"]: rule | {"group": group["name"]} for group in groups for rule in group["rules"]}
+
+
+def rule_tests() -> list[dict]:
+    return yaml.safe_load((MONITORING / "warehouse.rules.test.yml").read_text())["tests"]
+
+
+def test_every_coordinator_alert_has_a_rule_test_that_fires_and_one_that_does_not():
+    alerts = {name for name, rule in rules().items() if rule["group"] == "warehouse-coordinator"}
+    assert alerts == {
+        "WarehouseNoActiveRelease",
+        "WarehouseRunFailing",
+        "WarehouseRunStuck",
+        "WarehousePublicationRateHigh",
+        "WarehousePruneOverdue",
+        "WarehouseBackupOverdue",
+        "WarehouseIntegrityFailed",
+        "WarehouseDiskLow",
+        "WarehouseRestartLoop",
+    }
+    cases = [case for test in rule_tests() for case in test["alert_rule_test"]]
+    for name in alerts:
+        outcomes = {bool(case["exp_alerts"]) for case in cases if case["alertname"] == name}
+        assert outcomes == {True, False}, name
+
+
+def rendered(text: str, labels: dict[str, str]) -> str:
+    """An annotation of a rule as an alert with these labels would show it."""
+    return re.sub(r"{{ \$labels\.(\w+) }}", lambda match: labels[match[1]], text)
+
+
+def test_rule_tests_expect_what_their_rules_say():
+    # promtool runs in CI only, so the labels and texts it would compare are checked here as well.
+    known = rules()
+    for case in (case for test in rule_tests() for case in test["alert_rule_test"]):
+        rule = known[case["alertname"]]
+        for alert in case["exp_alerts"]:
+            labels = alert["exp_labels"]
+            assert labels["severity"] == rule["labels"]["severity"], case["alertname"]
+            assert alert["exp_annotations"] == {
+                key: rendered(text, labels) for key, text in rule["annotations"].items()
+            }, case["alertname"]
+
+
+def test_a_stuck_run_is_told_by_the_release_runs_that_ended_not_by_those_admitted():
+    # Maintenance runs have a slot of their own: they are admitted beside a release run that is stuck.
+    counted = re.findall(r"warehouse_runs_(\w+)_total", rules()["WarehouseRunStuck"]["expr"])
+    assert sorted(counted) == ["failed", "published", "unchanged"]
+
+
+@pytest.mark.asyncio
+async def test_alerts_and_dashboard_read_only_metrics_that_exist(tmp_path):
+    token = "m" * 40
+    app = create_app(Settings(local_directory=tmp_path, metrics_token=token))
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        response = await client.get("/metrics", headers={"Authorization": f"Bearer {token}"})
+    timer_metrics.publish(tmp_path, "prune", "success")
+    samples = response.text + (tmp_path / "warehouse_prune.prom").read_text()
+    exported = {re.split(r"[{ ]", line)[0] for line in samples.splitlines() if not line.startswith("#")}
+    exported |= WAREHOUSE_GAUGES
+    # Only with PostgreSQL, which this application has not got.
+    exported |= {"warehouse_postgres_connections_in_use", "warehouse_postgres_connection_limit"}
+
+    dashboard = json.loads((MONITORING / "warehouse-dashboard.json").read_text())
+    shown = [target["expr"] for panel in dashboard["panels"] for target in panel["targets"]]
+    alerting = [rule["expr"] for rule in rules().values()]
+    series = [item["series"] for test in rule_tests() for item in test["input_series"]]
+    for expression in shown + alerting + series:
+        assert set(re.findall(r"\bwarehouse_[a-z0-9_]+", expression)) <= exported, expression
+    kinds = {kind for text in shown + alerting + series for kind in re.findall(r'kind="(\w+)"', text)}
+    assert kinds == {RunKind.PRUNE, RunKind.BACKUP}
+    assert WAREHOUSE_GAUGES <= set(re.findall(r"\bwarehouse_[a-z0-9_]+", " ".join(shown)))
+
+
+def test_prometheus_scrapes_the_one_coordinator():
+    config = yaml.safe_load((MONITORING / "prometheus.yml").read_text())
+    (job,) = [job for job in config["scrape_configs"] if job["job_name"] == "warehouse-api"]
+    assert [len(static["targets"]) for static in job["static_configs"]] == [1]

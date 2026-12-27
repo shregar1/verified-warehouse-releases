@@ -79,3 +79,303 @@ tests:
             exp_annotations:
               summary: Warehouse prune overdue on ops-1
               description: Check the daily timer schedule and investigate stopped or stalled services.
+
+  - name: A coordinator without an active release alerts until it has one
+    interval: 1m
+    input_series:
+      - series: 'up{job="warehouse-api",instance="api-1"}'
+        values: '1+0x10'
+      - series: 'warehouse_active_release_sequence{job="warehouse-api",instance="api-1"}'
+        values: '0 0 0 0 0 0 0 1 1 1 1'
+      # A coordinator that exports no release at all counts as having none.
+      - series: 'up{job="warehouse-api",instance="api-2"}'
+        values: '1+0x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: WarehouseNoActiveRelease
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: WarehouseNoActiveRelease
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, severity: critical}
+            exp_annotations:
+              summary: No active release on api-1
+              description: Product reads and readiness are refused. Check the last release run with GET /api/v1/run/list and journalctl -u warehouse.service.
+          - exp_labels: {job: warehouse-api, instance: api-2, severity: critical}
+            exp_annotations:
+              summary: No active release on api-2
+              description: Product reads and readiness are refused. Check the last release run with GET /api/v1/run/list and journalctl -u warehouse.service.
+      - eval_time: 8m
+        alertname: WarehouseNoActiveRelease
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-2, severity: critical}
+            exp_annotations:
+              summary: No active release on api-2
+              description: Product reads and readiness are refused. Check the last release run with GET /api/v1/run/list and journalctl -u warehouse.service.
+
+  - name: A failed release run or maintenance run alerts while it is recent
+    interval: 1m
+    input_series:
+      - series: 'warehouse_runs_failed_total{job="warehouse-api",instance="api-1"}'
+        values: '0 0 0 1+0x30'
+      - series: 'warehouse_maintenance_failures_total{job="warehouse-api",instance="api-1"}'
+        values: '0+0x33'
+      - series: 'warehouse_runs_failed_total{job="warehouse-api",instance="api-2"}'
+        values: '0+0x33'
+      - series: 'warehouse_maintenance_failures_total{job="warehouse-api",instance="api-2"}'
+        values: '0 0 0 1+0x30'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: WarehouseRunFailing
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: WarehouseRunFailing
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, severity: warning}
+            exp_annotations:
+              summary: Warehouse runs failing on api-1
+              description: The active release stays in place. Read the error code with GET /api/v1/run/list and follow the runbook for it.
+          - exp_labels: {job: warehouse-api, instance: api-2, severity: warning}
+            exp_annotations:
+              summary: Warehouse runs failing on api-2
+              description: The active release stays in place. Read the error code with GET /api/v1/run/list and follow the runbook for it.
+      - eval_time: 20m
+        alertname: WarehouseRunFailing
+        exp_alerts: []
+
+  - name: A run that outlasts its limit alerts, and runs that follow one another do not
+    interval: 1m
+    input_series:
+      # One run started in the first minute and never ended.
+      - series: 'warehouse_run_in_progress{job="warehouse-api",instance="api-1"}'
+        values: '1+0x80'
+      - series: 'warehouse_runs_started_total{job="warehouse-api",instance="api-1"}'
+        values: '0 1+0x79'
+      - series: 'warehouse_runs_published_total{job="warehouse-api",instance="api-1"}'
+        values: '0+0x80'
+      - series: 'warehouse_runs_unchanged_total{job="warehouse-api",instance="api-1"}'
+        values: '0+0x80'
+      - series: 'warehouse_runs_failed_total{job="warehouse-api",instance="api-1"}'
+        values: '0+0x80'
+      # A new run every half hour, each in progress when scraped.
+      - series: 'warehouse_run_in_progress{job="warehouse-api",instance="api-2"}'
+        values: '1+0x80'
+      - series: 'warehouse_runs_started_total{job="warehouse-api",instance="api-2"}'
+        values: '1+0x29 2+0x29 3+0x20'
+      - series: 'warehouse_runs_published_total{job="warehouse-api",instance="api-2"}'
+        values: '0+0x29 1+0x29 2+0x20'
+      - series: 'warehouse_runs_unchanged_total{job="warehouse-api",instance="api-2"}'
+        values: '0+0x80'
+      - series: 'warehouse_runs_failed_total{job="warehouse-api",instance="api-2"}'
+        values: '0+0x80'
+      # No run at all.
+      - series: 'warehouse_run_in_progress{job="warehouse-api",instance="api-3"}'
+        values: '0+0x80'
+      - series: 'warehouse_runs_started_total{job="warehouse-api",instance="api-3"}'
+        values: '1+0x80'
+      - series: 'warehouse_runs_published_total{job="warehouse-api",instance="api-3"}'
+        values: '1+0x80'
+      - series: 'warehouse_runs_unchanged_total{job="warehouse-api",instance="api-3"}'
+        values: '0+0x80'
+      - series: 'warehouse_runs_failed_total{job="warehouse-api",instance="api-3"}'
+        values: '0+0x80'
+    alert_rule_test:
+      - eval_time: 74m
+        alertname: WarehouseRunStuck
+        exp_alerts: []
+      - eval_time: 77m
+        alertname: WarehouseRunStuck
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, severity: critical}
+            exp_annotations:
+              summary: A run has been in progress for over 75 minutes on api-1
+              description: A run should end within its limit, one hour unless WAREHOUSE_RUN_TIMEOUT_SECONDS says otherwise. Check the journal, then restart warehouse.service.
+
+  - name: A stuck release run alerts while maintenance runs are admitted beside it
+    interval: 1m
+    input_series:
+      # The release run admitted in the second minute never ends. A prune is admitted beside it every hour
+      # and ends within a minute. Were admissions of every kind counted, each would move the counter.
+      - series: 'warehouse_run_in_progress{job="warehouse-api",instance="api-1"}'
+        values: '0 1+0x28 2 1+0x58 2 1+0x49'
+      - series: 'warehouse_runs_started_total{job="warehouse-api",instance="api-1"}'
+        values: '0 1+0x28 2+0x59 3+0x50'
+      - series: 'warehouse_runs_published_total{job="warehouse-api",instance="api-1"}'
+        values: '0+0x140'
+      - series: 'warehouse_runs_unchanged_total{job="warehouse-api",instance="api-1"}'
+        values: '0+0x140'
+      - series: 'warehouse_runs_failed_total{job="warehouse-api",instance="api-1"}'
+        values: '0+0x140'
+      # No release run. A prune is seen running in minute 2 and another 75 minutes later.
+      - series: 'warehouse_run_in_progress{job="warehouse-api",instance="api-2"}'
+        values: '0 0 1 0+0x73 1 0+0x62'
+      - series: 'warehouse_runs_published_total{job="warehouse-api",instance="api-2"}'
+        values: '0+0x140'
+      - series: 'warehouse_runs_unchanged_total{job="warehouse-api",instance="api-2"}'
+        values: '0+0x140'
+      - series: 'warehouse_runs_failed_total{job="warehouse-api",instance="api-2"}'
+        values: '0+0x140'
+      # A coordinator first scraped with a run already in progress: its age is not known before 75 minutes.
+      - series: 'warehouse_run_in_progress{job="warehouse-api",instance="api-3"}'
+        values: '_ _ _ _ _ 1+0x135'
+      - series: 'warehouse_runs_published_total{job="warehouse-api",instance="api-3"}'
+        values: '_ _ _ _ _ 0+0x135'
+      - series: 'warehouse_runs_unchanged_total{job="warehouse-api",instance="api-3"}'
+        values: '_ _ _ _ _ 0+0x135'
+      - series: 'warehouse_runs_failed_total{job="warehouse-api",instance="api-3"}'
+        values: '_ _ _ _ _ 0+0x135'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: WarehouseRunStuck
+        exp_alerts: []
+      - eval_time: 77m
+        alertname: WarehouseRunStuck
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, severity: critical}
+            exp_annotations:
+              summary: A run has been in progress for over 75 minutes on api-1
+              description: A run should end within its limit, one hour unless WAREHOUSE_RUN_TIMEOUT_SECONDS says otherwise. Check the journal, then restart warehouse.service.
+      - eval_time: 100m
+        alertname: WarehouseRunStuck
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, severity: critical}
+            exp_annotations:
+              summary: A run has been in progress for over 75 minutes on api-1
+              description: A run should end within its limit, one hour unless WAREHOUSE_RUN_TIMEOUT_SECONDS says otherwise. Check the journal, then restart warehouse.service.
+          - exp_labels: {job: warehouse-api, instance: api-3, severity: critical}
+            exp_annotations:
+              summary: A run has been in progress for over 75 minutes on api-3
+              description: A run should end within its limit, one hour unless WAREHOUSE_RUN_TIMEOUT_SECONDS says otherwise. Check the journal, then restart warehouse.service.
+
+  - name: Only publications that outpace the retention of releases alert
+    interval: 1m
+    input_series:
+      # One release a minute.
+      - series: 'warehouse_runs_published_total{job="warehouse-api",instance="api-1"}'
+        values: '0+1x60'
+      # One release every ten minutes.
+      - series: 'warehouse_runs_published_total{job="warehouse-api",instance="api-2"}'
+        values: '0+0x9 1+0x9 2+0x9 3+0x9 4+0x9 5+0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: WarehousePublicationRateHigh
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: WarehousePublicationRateHigh
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, severity: warning}
+            exp_annotations:
+              summary: More than 10 releases in an hour on api-1
+              description: Replaced releases are retired, so paging readers can get 404. Find the caller that publishes in GET /api/v1/run/list.
+
+  - name: Maintenance that stops succeeding alerts by its own limit
+    interval: 1m
+    input_series:
+      - series: 'warehouse_last_success_timestamp_seconds{job="warehouse-api",instance="api-1",kind="PRUNE"}'
+        values: '0+0x1561'
+      - series: 'warehouse_last_success_timestamp_seconds{job="warehouse-api",instance="api-1",kind="BACKUP"}'
+        values: '0+0x1561'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: WarehousePruneOverdue
+        exp_alerts: []
+      - eval_time: 3h1m
+        alertname: WarehousePruneOverdue
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, kind: PRUNE, severity: warning}
+            exp_annotations:
+              summary: No successful prune for 3 hours on api-1
+              description: Unused artifacts keep their disk space. Check the last PRUNE runs with GET /api/v1/run/list.
+      - eval_time: 3h1m
+        alertname: WarehouseBackupOverdue
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: WarehouseBackupOverdue
+        exp_alerts: []
+      - eval_time: 26h1m
+        alertname: WarehouseBackupOverdue
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, kind: BACKUP, severity: warning}
+            exp_annotations:
+              summary: No successful backup for 26 hours on api-1
+              description: Check the last BACKUP runs with GET /api/v1/run/list and the space in the backup directory.
+
+  - name: A failed integrity check alerts
+    interval: 1m
+    input_series:
+      - series: 'warehouse_integrity_failures_total{job="warehouse-api",instance="api-1"}'
+        values: '0 0 1+0x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: WarehouseIntegrityFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: WarehouseIntegrityFailed
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, severity: critical}
+            exp_annotations:
+              summary: Integrity check failed on api-1
+              description: A published artifact does not match its evidence. Read the run with GET /api/v1/run/list before any rollback or restore.
+
+  - name: Too little room beside the database or on the disk alerts
+    interval: 1m
+    input_series:
+      # Less than twice the database.
+      - series: 'warehouse_disk_free_bytes{job="warehouse-api",instance="api-1"}'
+        values: '1500000000+0x10'
+      - series: 'warehouse_database_bytes{job="warehouse-api",instance="api-1"}'
+        values: '1000000000+0x10'
+      # Less than a gibibyte.
+      - series: 'warehouse_disk_free_bytes{job="warehouse-api",instance="api-2"}'
+        values: '500000000+0x10'
+      - series: 'warehouse_database_bytes{job="warehouse-api",instance="api-2"}'
+        values: '100000000+0x10'
+      # Room enough.
+      - series: 'warehouse_disk_free_bytes{job="warehouse-api",instance="api-3"}'
+        values: '100000000000+0x10'
+      - series: 'warehouse_database_bytes{job="warehouse-api",instance="api-3"}'
+        values: '1000000000+0x10'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: WarehouseDiskLow
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: WarehouseDiskLow
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, severity: critical}
+            exp_annotations:
+              summary: Little disk space for the warehouse on api-1
+              description: Builds and backups need room beside the database. Free space or grow the volume of /var/lib/warehouse.
+          - exp_labels: {job: warehouse-api, instance: api-2, severity: critical}
+            exp_annotations:
+              summary: Little disk space for the warehouse on api-2
+              description: Builds and backups need room beside the database. Free space or grow the volume of /var/lib/warehouse.
+
+  - name: A coordinator that keeps restarting alerts
+    interval: 1m
+    input_series:
+      # Counters that start again three times.
+      - series: 'warehouse_http_request_duration_seconds_count{job="warehouse-api",instance="api-1"}'
+        values: '10 20 1 5 2 8 3 9'
+      # A target that keeps going away.
+      - series: 'up{job="warehouse-api",instance="api-2"}'
+        values: '1 0 1 0 1 0 1 0'
+      - series: 'warehouse_http_request_duration_seconds_count{job="warehouse-api",instance="api-3"}'
+        values: '1+1x7'
+      - series: 'up{job="warehouse-api",instance="api-3"}'
+        values: '1+0x7'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: WarehouseRestartLoop
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: WarehouseRestartLoop
+        exp_alerts:
+          - exp_labels: {job: warehouse-api, instance: api-1, severity: warning}
+            exp_annotations:
+              summary: The coordinator on api-1 keeps restarting
+              description: Read journalctl -u warehouse.service. Exit 70 is a database engine failure, 75 a database it cannot own.
+          - exp_labels: {job: warehouse-api, instance: api-2, severity: warning}
+            exp_annotations:
+              summary: The coordinator on api-2 keeps restarting
+              description: Read journalctl -u warehouse.service. Exit 70 is a database engine failure, 75 a database it cannot own.

@@ -1,0 +1,25 @@
+[Unit]
+# One worker for each agent: warehouse-mcp@SALES_BUILDER.service serves SALES_BUILDER.
+Description=Warehouse MCP worker of %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+User=warehouse-mcp
+Group=warehouse-mcp
+EnvironmentFile=/etc/warehouse/mcp-%i.env
+WorkingDirectory=/srv/warehouse-mcp/%i/current
+ExecStart=/srv/warehouse-mcp/%i/current/bin/python -I -m mcp_server
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

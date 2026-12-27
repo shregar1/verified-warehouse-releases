@@ -8,6 +8,17 @@ on:
         description: Select the rollout or restore a host's previous release
         required: true
         options: [staging, promote, rollback-staging, rollback-production, mcp-staging, mcp-production]
+      agent:
+        type: choice
+        description: Agent whose MCP worker an mcp- action deploys
+        required: false
+        default: ANALYST
+        options: [SHARED_MODELS_BUILDER, SALES_BUILDER, FULFILLMENT_BUILDER, REPORTING_BUILDER, ANALYST]
+      activation_seconds:
+        type: string
+        description: How long an activation or rollback waits for the coordinator to be ready
+        required: false
+        default: "60"
 
 permissions:
   contents: read
@@ -26,7 +37,7 @@ jobs:
     needs: verify
     environment: staging
     runs-on: [self-hosted, linux, warehouse-staging]
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -35,16 +46,17 @@ jobs:
         with:
           name: warehouse-wheel
           path: ${{ runner.temp }}/candidate
-      - run: python3 deploy/release.py staging "$RUNNER_TEMP/candidate" --digest "$RELEASE_DIGEST"
+      - run: python3 deploy/release.py staging "$RUNNER_TEMP/candidate" --digest "$RELEASE_DIGEST" --activation-seconds "$ACTIVATION_SECONDS"
         env:
           RELEASE_DIGEST: ${{ needs.verify.outputs.digest }}
+          ACTIVATION_SECONDS: ${{ inputs.activation_seconds }}
 
   production:
     if: inputs.action == 'promote'
     needs: [verify, staging]
     environment: production
     runs-on: [self-hosted, linux, warehouse-production]
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -53,9 +65,10 @@ jobs:
         with:
           name: warehouse-wheel
           path: ${{ runner.temp }}/candidate
-      - run: python3 deploy/release.py production "$RUNNER_TEMP/candidate" --digest "$RELEASE_DIGEST"
+      - run: python3 deploy/release.py production "$RUNNER_TEMP/candidate" --digest "$RELEASE_DIGEST" --activation-seconds "$ACTIVATION_SECONDS"
         env:
           RELEASE_DIGEST: ${{ needs.verify.outputs.digest }}
+          ACTIVATION_SECONDS: ${{ inputs.activation_seconds }}
 
   mcp:
     if: startsWith(inputs.action, 'mcp-')
@@ -71,20 +84,22 @@ jobs:
         with:
           name: warehouse-wheel
           path: ${{ runner.temp }}/candidate
-      - run: python3 deploy/release.py mcp "$RUNNER_TEMP/candidate" --digest "$RELEASE_DIGEST" --stage "$STAGE"
+      - run: python3 deploy/release.py mcp "$RUNNER_TEMP/candidate" --digest "$RELEASE_DIGEST" --stage "$STAGE" --agent "$AGENT"
         env:
           RELEASE_DIGEST: ${{ needs.verify.outputs.digest }}
           STAGE: ${{ inputs.action == 'mcp-production' && 'production' || 'staging' }}
+          AGENT: ${{ inputs.agent }}
 
   rollback:
     if: github.ref == 'refs/heads/main' && startsWith(inputs.action, 'rollback-')
     environment: ${{ inputs.action == 'rollback-production' && 'production' || 'staging' }}
     runs-on: ${{ inputs.action == 'rollback-production' && 'warehouse-production' || 'warehouse-staging' }}
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - run: python3 deploy/release.py rollback --stage "$STAGE"
+      - run: python3 deploy/release.py rollback --stage "$STAGE" --activation-seconds "$ACTIVATION_SECONDS"
         env:
           STAGE: ${{ inputs.action == 'rollback-production' && 'production' || 'staging' }}
+          ACTIVATION_SECONDS: ${{ inputs.activation_seconds }}

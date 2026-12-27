@@ -1,16 +1,27 @@
 [Unit]
-Description=Warehouse document API
+Description=Warehouse API
 After=network-online.target
 Wants=network-online.target
+# A coordinator that keeps failing is left stopped. A release clears the count before it restarts it.
+StartLimitIntervalSec=300
+StartLimitBurst=5
 
 [Service]
 User=warehouse
 Group=warehouse
 EnvironmentFile=/etc/warehouse/runtime.env
+# DuckDB looks for its extensions under HOME, and ProtectHome hides the account's own home.
+Environment=HOME=/var/lib/warehouse
+# The release policy. runtime.env overrides this line, so it stands in when that file loses its own.
+Environment=WAREHOUSE_ENV=production
 WorkingDirectory=/srv/warehouse/current
-ExecStart=/srv/warehouse/current/bin/python -I -m uvicorn --factory scripts.verify_release:production_app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log --timeout-graceful-shutdown 45
+ExecStart=/srv/warehouse/current/bin/python -I -m main
+# The database, its lock, the backups and the access log, in /var/lib/warehouse.
+StateDirectory=warehouse
 Restart=on-failure
 RestartSec=3
+# 78 is a configuration, source or catalog error, which a restart cannot mend.
+RestartPreventExitStatus=78
 TimeoutStopSec=55
 PrivateTmp=true
 NoNewPrivileges=true

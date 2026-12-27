@@ -118,6 +118,109 @@
       "targets": [
         {"refId":"A","legendFormat":"{{timer}} · {{instance}}","expr":"warehouse_timer_success{job=\"warehouse-jobs\"}"}
       ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Active release · sequence and age",
+      "gridPos": {"x": 0, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": [{"matcher": {"id": "byFrameRefID", "options": "B"}, "properties": [{"id": "unit", "value": "s"}, {"id": "custom.axisPlacement", "value": "right"}]}]},
+      "targets": [
+        {"refId":"A","legendFormat":"Sequence · {{instance}}","expr":"warehouse_active_release_sequence{job=\"warehouse-api\"}"},
+        {"refId":"B","legendFormat":"Age · {{instance}}","expr":"warehouse_active_release_age_seconds{job=\"warehouse-api\"}"}
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Coordinator state · gate and run in progress",
+      "gridPos": {"x": 12, "y": 40, "w": 12, "h": 8},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","legendFormat":"Gate · {{instance}}","expr":"warehouse_gate_state{job=\"warehouse-api\"}"},
+        {"refId":"B","legendFormat":"Run · {{instance}}","expr":"warehouse_run_in_progress{job=\"warehouse-api\"}"}
+      ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Database, write-ahead log and free disk",
+      "gridPos": {"x": 0, "y": 48, "w": 12, "h": 8},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "bytes", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","legendFormat":"Database · {{instance}}","expr":"warehouse_database_bytes{job=\"warehouse-api\"}"},
+        {"refId":"B","legendFormat":"WAL · {{instance}}","expr":"warehouse_wal_bytes{job=\"warehouse-api\"}"},
+        {"refId":"C","legendFormat":"Free · {{instance}}","expr":"warehouse_disk_free_bytes{job=\"warehouse-api\"}"}
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Artifact tables and pins",
+      "gridPos": {"x": 12, "y": 48, "w": 12, "h": 8},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","legendFormat":"Tables · {{instance}}","expr":"warehouse_artifact_tables{job=\"warehouse-api\"}"},
+        {"refId":"B","legendFormat":"Pins · {{instance}}","expr":"warehouse_pins{job=\"warehouse-api\"}"}
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Time since the last successful run",
+      "gridPos": {"x": 0, "y": 56, "w": 12, "h": 8},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "s", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","legendFormat":"{{kind}} · {{instance}}","expr":"time() - warehouse_last_success_timestamp_seconds{job=\"warehouse-api\"}"}
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Release runs · last 5 minutes",
+      "gridPos": {"x": 12, "y": 56, "w": 12, "h": 8},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","legendFormat":"Started","expr":"sum(increase(warehouse_runs_started_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"B","legendFormat":"Published","expr":"sum(increase(warehouse_runs_published_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"C","legendFormat":"Unchanged","expr":"sum(increase(warehouse_runs_unchanged_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"D","legendFormat":"Failed","expr":"sum(increase(warehouse_runs_failed_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"E","legendFormat":"Refused as busy","expr":"sum(increase(warehouse_run_conflicts_total{job=\"warehouse-api\"}[5m]))"}
+      ]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Refusals and faults · last 5 minutes",
+      "gridPos": {"x": 0, "y": 64, "w": 12, "h": 8},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","legendFormat":"Contract","expr":"sum(increase(warehouse_contract_failures_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"B","legendFormat":"Stale publication","expr":"sum(increase(warehouse_stale_publications_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"C","legendFormat":"Fence","expr":"sum(increase(warehouse_fence_failures_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"D","legendFormat":"Integrity","expr":"sum(increase(warehouse_integrity_failures_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"E","legendFormat":"Read refused","expr":"sum(increase(warehouse_read_rejections_total{job=\"warehouse-api\"}[5m]))"}
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Maintenance · last 5 minutes",
+      "gridPos": {"x": 12, "y": 64, "w": 12, "h": 8},
+      "datasource": {"type":"prometheus","uid":"${DS_PROMETHEUS}"},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","legendFormat":"Tables pruned","expr":"sum(increase(warehouse_tables_pruned_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"B","legendFormat":"Backups","expr":"sum(increase(warehouse_backups_total{job=\"warehouse-api\"}[5m]))"},
+        {"refId":"C","legendFormat":"Failures","expr":"sum(increase(warehouse_maintenance_failures_total{job=\"warehouse-api\"}[5m]))"}
+      ]
     }
   ]
 }

@@ -91,6 +91,92 @@ groups:
           summary: HTTP transaction summaries lost on {{ $labels.instance }}
           description: Check PostgreSQL availability, pool saturation and INSERT on public.transaction_log. Use stderr logs for the gap.
 
+  # One coordinator owns the warehouse: its releases, runs and scheduled maintenance.
+  - name: warehouse-coordinator
+    interval: 1m
+    rules:
+      - alert: WarehouseNoActiveRelease
+        expr: up{job="warehouse-api"} == 1 unless (warehouse_active_release_sequence{job="warehouse-api"} > 0)
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: No active release on {{ $labels.instance }}
+          description: Product reads and readiness are refused. Check the last release run with GET /api/v1/run/list and journalctl -u warehouse.service.
+
+      - alert: WarehouseRunFailing
+        expr: |
+          increase(warehouse_runs_failed_total{job="warehouse-api"}[15m]) > 0
+          or increase(warehouse_maintenance_failures_total{job="warehouse-api"}[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: Warehouse runs failing on {{ $labels.instance }}
+          description: The active release stays in place. Read the error code with GET /api/v1/run/list and follow the runbook for it.
+
+      # A run has been in progress for the whole window and no release run has ended in it. Admissions say
+      # nothing: maintenance runs have a slot of their own and are admitted beside a stuck release run. The
+      # offset asks for a sample as old as the window, so a coordinator just started is not taken for stuck.
+      # 75m assumes the default WAREHOUSE_RUN_TIMEOUT_SECONDS of one hour: raise it along with that limit.
+      - alert: WarehouseRunStuck
+        expr: |
+          min_over_time(warehouse_run_in_progress{job="warehouse-api"}[75m]) > 0
+          and on (job, instance) warehouse_run_in_progress{job="warehouse-api"} offset 75m > 0
+          and on (job, instance) (
+            changes(warehouse_runs_published_total{job="warehouse-api"}[75m])
+            + changes(warehouse_runs_unchanged_total{job="warehouse-api"}[75m])
+            + changes(warehouse_runs_failed_total{job="warehouse-api"}[75m])
+          ) == 0
+        labels: {severity: critical}
+        annotations:
+          summary: A run has been in progress for over 75 minutes on {{ $labels.instance }}
+          description: A run should end within its limit, one hour unless WAREHOUSE_RUN_TIMEOUT_SECONDS says otherwise. Check the journal, then restart warehouse.service.
+
+      - alert: WarehousePublicationRateHigh
+        expr: increase(warehouse_runs_published_total{job="warehouse-api"}[1h]) > 10
+        labels: {severity: warning}
+        annotations:
+          summary: More than 10 releases in an hour on {{ $labels.instance }}
+          description: Replaced releases are retired, so paging readers can get 404. Find the caller that publishes in GET /api/v1/run/list.
+
+      - alert: WarehousePruneOverdue
+        expr: time() - warehouse_last_success_timestamp_seconds{job="warehouse-api",kind="PRUNE"} > 3 * 3600
+        labels: {severity: warning}
+        annotations:
+          summary: No successful prune for 3 hours on {{ $labels.instance }}
+          description: Unused artifacts keep their disk space. Check the last PRUNE runs with GET /api/v1/run/list.
+
+      - alert: WarehouseBackupOverdue
+        expr: time() - warehouse_last_success_timestamp_seconds{job="warehouse-api",kind="BACKUP"} > 26 * 3600
+        labels: {severity: warning}
+        annotations:
+          summary: No successful backup for 26 hours on {{ $labels.instance }}
+          description: Check the last BACKUP runs with GET /api/v1/run/list and the space in the backup directory.
+
+      - alert: WarehouseIntegrityFailed
+        expr: increase(warehouse_integrity_failures_total{job="warehouse-api"}[7h]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: Integrity check failed on {{ $labels.instance }}
+          description: A published artifact does not match its evidence. Read the run with GET /api/v1/run/list before any rollback or restore.
+
+      - alert: WarehouseDiskLow
+        expr: |
+          warehouse_disk_free_bytes{job="warehouse-api"} < 2 * warehouse_database_bytes{job="warehouse-api"}
+          or warehouse_disk_free_bytes{job="warehouse-api"} < 1073741824
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: Little disk space for the warehouse on {{ $labels.instance }}
+          description: Builds and backups need room beside the database. Free space or grow the volume of /var/lib/warehouse.
+
+      - alert: WarehouseRestartLoop
+        expr: |
+          resets(warehouse_http_request_duration_seconds_count{job="warehouse-api"}[15m]) >= 3
+          or changes(up{job="warehouse-api"}[15m]) >= 6
+        labels: {severity: warning}
+        annotations:
+          summary: The coordinator on {{ $labels.instance }} keeps restarting
+          description: Read journalctl -u warehouse.service. Exit 70 is a database engine failure, 75 a database it cannot own.
+
   - name: warehouse-jobs
     interval: 1m
     rules:
