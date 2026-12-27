@@ -5,7 +5,7 @@ Describes how the warehouse coordinator is started, stopped, maintained, monitor
 ## ADDED Requirements
 
 ### Requirement: Coordinator lifecycle
-The coordinator SHALL publish a first warehouse release before it accepts requests when the database has none, and SHALL NOT change a local database that has one until a run asks it to.
+The coordinator SHALL publish a first warehouse release before it accepts requests when the database has none, and SHALL NOT change a local database that has one until a run asks it to. Told to terminate while it serves, it SHALL stop cleanly with status 0; told before it serves, it SHALL end at once.
 
 #### Scenario: Restart with a release
 - **WHEN** the coordinator starts on a local database that has an active release
@@ -16,8 +16,12 @@ The coordinator SHALL publish a first warehouse release before it accepts reques
 - **THEN** it prunes, builds, verifies and publishes one release and only then reports ready
 
 #### Scenario: Stop request
-- **WHEN** the coordinator receives a termination signal
-- **THEN** it cancels the run in progress, records it as failed, closes the database and exits with status 0
+- **WHEN** the coordinator receives a termination signal while it serves
+- **THEN** it finishes the requests in progress, cancels the run in progress, records it as failed, closes the database and exits with status 0
+
+#### Scenario: Told to terminate before it serves
+- **WHEN** a termination signal arrives while the first release is being built
+- **THEN** the process ends at once without publishing, and the next start prunes what that build left and publishes a first release
 
 #### Scenario: Unfinished run after a crash
 - **WHEN** the coordinator starts and the journal holds a run that another process left unfinished
@@ -33,6 +37,10 @@ The coordinator MUST exit with status 70 after a failed commit, 75 when it canno
 #### Scenario: Production without a source
 - **WHEN** a production coordinator finds neither a release nor a source snapshot
 - **THEN** it exits with 78 and generates nothing
+
+#### Scenario: Snapshot differs from the configuration
+- **WHEN** the configured source kind or scale differs from the stored source snapshot
+- **THEN** the coordinator exits with 78 and changes nothing
 
 ### Requirement: One server worker
 The coordinator SHALL run exactly one server worker whatever the environment requests.

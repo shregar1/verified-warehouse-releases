@@ -72,7 +72,7 @@ The system SHALL provide a one-command local demo, `warehouse-demo`, using gener
 ## ADDED Requirements
 
 ### Requirement: Bounded storage
-Pruning SHALL drop only artifact tables that the catalog knows, whose name is `artifact_` followed by 32 hexadecimal digits, and that neither the active release, a pinned reader nor an unfinished run references. It SHALL run before every build and never at start when a release exists.
+Pruning SHALL drop only artifact tables that the catalog knows, whose name is `artifact_` followed by 32 hexadecimal digits, and that neither the active release, a pinned reader nor an unfinished run references. It SHALL run before every build and never at start when a release exists. A candidate whose artifacts prune removed SHALL be refused publication.
 
 #### Scenario: Reader session outlives its release
 - **WHEN** a release is replaced while a reader still holds a pin on it
@@ -81,6 +81,14 @@ Pruning SHALL drop only artifact tables that the catalog knows, whose name is `a
 #### Scenario: Candidate awaits publication
 - **WHEN** prune runs after a run staged artifacts and before it publishes
 - **THEN** the staged artifacts are kept and the run can still publish
+
+#### Scenario: Prune overtakes an abandoned candidate
+- **WHEN** prune runs after the run that staged a candidate has ended without publishing it
+- **THEN** the candidate's artifacts are removed, a later publication of it is refused, and the active release is unchanged
+
+#### Scenario: A reader's request fails
+- **WHEN** a read ends in an error or is cancelled
+- **THEN** its pin is released, and the next prune removes what only that read held
 
 #### Scenario: Prune runs during a build
 - **WHEN** a table is created after prune listed the tables
@@ -160,6 +168,10 @@ The coordinator MUST log at critical level and exit with status 70, without clos
 #### Scenario: Commit fails
 - **WHEN** a commit raises an error
 - **THEN** the process exits with status 70 and never issues another statement
+
+#### Scenario: Rollback fails fatally
+- **WHEN** a statement fails and the rollback that follows reports a fatal engine error
+- **THEN** the process exits with status 70 without closing the database
 
 #### Scenario: Restart after a failed commit
 - **WHEN** the coordinator restarts after such an exit

@@ -31,6 +31,17 @@ The API SHALL answer every product read from exactly one warehouse release and S
 - **WHEN** the offset plus the limit of a read exceeds 10,000 rows
 - **THEN** the API answers 422 and reads nothing
 
+### Requirement: Stable row values and bounded reads
+A product read SHALL return values that JSON can carry without loss of precision, and SHALL run under a fixed time limit.
+
+#### Scenario: Decimal and date values
+- **WHEN** a product row holds a decimal, a date and a NULL
+- **THEN** the response carries the decimal as a string, the date in ISO 8601 form and the NULL as null
+
+#### Scenario: A read that takes too long
+- **WHEN** a product read exceeds the read time limit
+- **THEN** the read is interrupted, the API answers 503 with a fixed message and later reads still work
+
 ### Requirement: Asynchronous release runs
 Starting a release run SHALL answer 202 with a run identifier before anything is built, and the caller SHALL follow the run by polling its status.
 

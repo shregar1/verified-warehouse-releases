@@ -1,6 +1,6 @@
 # Design: the verified warehouse on the scaffold
 
-Paths are relative to the worktree root. Abbreviations: `RUN` is the pending proposal `openspec/changes/run-coordinator-in-production/` of the main checkout; `MAPS` is `/private/tmp/claude-501/s/722120066901/scratchpad/alpha/maps`; `EF` is `/private/tmp/claude-501/s/722120066901/scratchpad/alpha/reference/engine-facts-orchestrator.txt`; `LA` is `/private/tmp/claude-501/s/722120066901/scratchpad/alpha/tmp/lead-architect` (this design's experiments). Every DuckDB behaviour cited was measured on DuckDB 1.4.4 and Python 3.13.7. UNVERIFIED marks what was not run here.
+Paths are relative to the worktree root. Abbreviations: `RUN` is the pending proposal `openspec/changes/run-coordinator-in-production/` of the main checkout; `MAPS` is `/private/tmp/claude-501/s/722120066901/scratchpad/alpha/maps`; `EF` is `/private/tmp/claude-501/s/722120066901/scratchpad/alpha/reference/engine-facts-orchestrator.txt`; `LA` is `/private/tmp/claude-501/s/722120066901/scratchpad/alpha/tmp/lead-architect`. Every DuckDB behaviour cited was measured on DuckDB 1.4.4 and Python 3.13.7. UNVERIFIED marks what was not run here.
 
 ## 1. Architecture overview
 
@@ -31,21 +31,21 @@ The single CONTROL thread serialises every write to the pointer and the journal,
 
 ### 1.4 Lifecycle
 
-**Startup** happens in the lifespan; `create_app` itself opens nothing.
+**Startup**. `create_app` opens nothing; steps 2 to 7 run in the lifespan.
 
-1. `Settings` validates (section 7). Invalid: exit 78.
+1. `main.run()` builds the app and `Settings` validates (section 7). Invalid: exit 78.
 2. `compose_crew(settings)` builds the objects. `crew.open()` takes the sidecar lock `<database>.lock` (`fcntl.flock`, exclusive, non-blocking; busy: exit 75), connects (DuckDB lock conflict: exit 75), applies the engine settings and, in production, the lock-down.
-3. One read transaction inspects the catalog, and section 3.5 decides: migrate, continue or exit 78.
+3. One read transaction inspects the catalog, and section 3.5 decides: migrate, continue or exit 78. A snapshot whose kind or scale differs from the settings: exit 78.
 4. `ReleaseIndex` is loaded from the pointer and the release rows.
-5. No active release: a source snapshot is required (development generates it; production exits 78 and names `warehouse-init`). The coordinator agent then prunes, builds, verifies and publishes the first release before the lifespan yields. A failure exits 78.
-6. `md:` only: capability probe and lease (section 5.6).
+5. `md:` only: capability probe and lease (section 5.6).
+6. No active release: a source snapshot is required (development generates it; production exits 78 and names `warehouse-init`). The coordinator agent then prunes, builds, verifies and publishes the first release before the lifespan yields. A failure exits 78.
 7. `ReleaseWorker` and `MaintenanceScheduler` start, the gate becomes `ACTIVE`, the lifespan yields.
 
 With a release present on a file target, steps 3 and 4 only read: no epoch bump, no journal write, no prune, no probe. Measured: such a start leaves the file byte-identical with the same mtime and no WAL (`LA/l03.out`, part F). This keeps RUN's rule that a restart serves from a full disk (RUN's claim, UNVERIFIED here).
 
-*One conflict with the decisions.* Decision 6 says unfinished runs "are marked failed at startup"; a write at start would break the rule above. Both hold: each process has an in-memory `boot_id`, stored on the runs it admits; from startup on, every read reports a `RUNNING` row of another boot as `FAILED` with `INTERRUPTED`, and the next admission or prune settles the row durably with a guarded update. Decision 6's observable behaviour is kept; only the write is deferred.
+*One conflict with the decisions.* Decision 6 says unfinished runs "are marked failed at startup"; a write at start would break the rule above. Both hold: each process has an in-memory `boot_id`, stored on the runs it admits; from startup on, every read reports a `RUNNING` row of another boot as `FAILED` with `INTERRUPTED`, and the next admission or prune settles the row durably with a guarded update.
 
-**Shutdown** (SIGTERM): uvicorn stops accepting; the scheduler stops; the worker cancels the run in progress and writes `FAILED`, `SHUTDOWN`; executors drain; the database closes; the lock is released; exit 0.
+**Shutdown** (SIGTERM once serving): uvicorn stops accepting; the scheduler stops; the worker cancels the run in progress and writes `FAILED`, `SHUTDOWN`; executors drain; the database closes; the lock is released; exit 0. Before the server has started a signal ends the process at once, as RUN requires (`LA/l07.out`); the next start prunes and builds again.
 
 **Crash**: DuckDB recovers to the last commit. Uncommitted staging vanishes, unpublished artifacts are in no manifest and get pruned, the pointer names one complete release, and unfinished runs are reported interrupted.
 
@@ -98,14 +98,14 @@ With a release present on a file target, steps 3 and 4 only read: no epoch bump,
 - `factories/{agent,service,orchestrator,repository,utility,model}.py` and `dtos/configuration/auth/agent.py`.
 - `mcp_server/{__main__,server,tools}.py`: drop the metadata special case (`mcp_server/tools.py:10,21,66-67,77-78,83-90`, `mcp_server/__main__.py:8,35-37,41`).
 - `scripts/{verify_release,smoke_wheel,timer_metrics,provision_blacklist,prune_logs}.py`, `scripts/simulation/__main__.py`, `scripts/simulation/journeys/__init__.py`.
-- `deploy/build.sh`, `deploy/release.py`, `deploy/monitoring/prometheus.yml`, `.github/workflows/{checks,release}.yml`, `pyproject.toml`, `uv.lock`, `.env.example`, `README.md`, `docs/{release,monitoring,mcp}.md`.
+- `deploy/build.sh`, `deploy/release.py`, `deploy/monitoring/prometheus.yml`, `.github/workflows/{checks,release}.yml`, `pyproject.toml`, `uv.lock`, `.env.example`, `.gitignore`, `README.md`, `docs/{release,monitoring,mcp}.md`.
 - The surviving tests named in `MAPS/upload-slice.md` section 5.5, and `tests/conftest.py`.
 - Rename-only edits in every other file that names the brand (59 tracked files match `git grep -Iil lattice` outside `legacy/` and `openspec/`).
 
 ### 2.3 Files to delete
 
 - The upload slice: the 44 files of `MAPS/upload-slice.md` section 5.1, listed in `tasks.md` 2.2, the backup and reconcile units under their new names. `openspec/specs/document-upload/spec.md` goes when this change is archived, the other 43 by hand. The PostgreSQL script `0004_middleware_logs.sql` becomes `0001_middleware_logs.sql`; no deployed database exists.
-- `deploy/lattice-mcp.service`, replaced by the template `deploy/warehouse-mcp@.service`.
+- `deploy/warehouse-mcp.service`, replaced by the template `deploy/warehouse-mcp@.service`.
 - At the end: `legacy/`.
 
 Kept although the warehouse does not use them: the generic S3 utility with its probe counter and alert, the `aws` and `images` extras, and `--extra aws` in `deploy/build.sh`. `scripts/backup.py` goes with the slice, so the access logs rely on the PostgreSQL provider's backups.
@@ -113,7 +113,7 @@ Kept although the warehouse does not use them: the generic S3 utility with its p
 ### 2.4 Registry entries
 
 - `Agent` and `AgentFactory.registry()`: `SHARED_MODELS_BUILDER`, `SALES_BUILDER`, `FULFILLMENT_BUILDER`, `REPORTING_BUILDER`, `CONTRACT_VERIFIER`, `RELEASE_COORDINATOR`, `JANITOR`, `ANALYST`, each mapped to its class.
-- `Service`, `Orchestrator`, their factories and, in lower case, `APIOperationKey`: `PRODUCT_LIST`, `PRODUCT_FETCH`, `RELEASE_FETCH`, `RUN_CREATE`, `RUN_FETCH`, `RUN_LIST`, `MAINTENANCE_CREATE`. The five LLM client services stay.
+- `Service`, `Orchestrator`, their factories and, in lower case, `APIOperationKey`: `PRODUCT_LIST`, `PRODUCT_FETCH`, `RELEASE_FETCH`, `RUN_CREATE`, `RUN_FETCH`, `RUN_LIST`, `MAINTENANCE_CREATE`.
 - `Repository` and `RepositoryFactory`: `WAREHOUSE_SOURCE`, `WAREHOUSE_ARTIFACT`, `WAREHOUSE_EVIDENCE`, `WAREHOUSE_RELEASE`, `WAREHOUSE_RUN`, `WAREHOUSE_PRUNE`, `WAREHOUSE_READER`, `BLACKLIST`.
 - `Utility` and `UtilityFactory` gain `DUCKDB_DATABASE`, `WAREHOUSE_GATE`, `WAREHOUSE_ENTITLEMENT`, `WAREHOUSE_DIGEST`, `WAREHOUSE_PLAN`, `WAREHOUSE_EVENTS`.
 - `Model` loses `DOCUMENT`; the catalog is SQL and rows travel as DTOs.
@@ -342,7 +342,7 @@ CONTROL lane, one transaction, `JanitorAgent.run(PruneTaskDTO)`:
 5. `DROP TABLE` every listed table that is not kept and set `dropped_at`; set `retired_at` on releases that left the index; delete finished journal rows beyond the newest 10,000 and catalog rows dropped or retired for longer than the audit retention.
 6. COMMIT and log one line with the count. Afterwards, outside the lock and the transaction, try `CHECKPOINT` on the MAINTENANCE lane. It is refused while an older reader is open (`EF` F2); the next prune tries again.
 
-RUN's three orderings hold: a name is pinned before its table exists; a reader pins under the lock that prune takes; prune lists tables before it reads pins. Prune runs before every build of a run, on schedule and on request, and never at start when a release exists. Storage is bounded to the active release, the release it replaced or the last failed attempt, and pinned releases.
+Three orderings hold (`MAPS/prototype.md`): a name is pinned before its table exists; a reader pins under the lock that prune takes; prune lists tables before it reads pins. Unlike RUN's latest text, builds are pinned, since prune can overlap a build here; a candidate pruned after its run ended is refused publication. Prune runs before every build of a run, on schedule and on request, and never at start when a release exists. Storage is bounded to the active release, the release it replaced or the last failed attempt, and pinned releases.
 
 *Crash and retry*: DROP is transactional. Before COMMIT nothing is lost; after it the catalog marks the drops. Prune is idempotent.
 
@@ -356,7 +356,7 @@ All are in `tests/test_warehouse_core.py` under the same names, driven through `
 | `test_independent_squads_have_concurrent_transactions` | `Barrier(2)` in the events sink at the `START` lines of the Sales and Fulfillment builders |
 | `test_failed_contract_keeps_previous_release` | `patch.dict(PRODUCTS)` with `sum(net) + 1`: `ContractError`, "raw-source reconciliation" |
 | `test_interrupted_build_recovers_after_reopen` | the sink raises at `VERIFIED` of SHARED, after its commit; crew reopened; build and publish succeed |
-| `test_process_exit_before_publish_keeps_previous_release` | a child builds a candidate and calls `os._exit(42)`; reopened: same release, run reported `INTERRUPTED` |
+| `test_process_exit_before_publish_keeps_previous_release` | a child calls `os._exit(42)` inside a build transaction; reopened: same release, run reported `INTERRUPTED` |
 | `test_unverified_artifact_cannot_publish` | a candidate naming a well-formed unknown artifact: "verification evidence" |
 | `test_invalid_scale_never_opens_database` | `Settings` with scale 0, -1, nan, inf: `ValueError` "finite and positive"; no file |
 | `test_competing_publishers_have_one_winner` | two `PublishTaskDTO` on one base awaited together: one `ReleaseDTO`, one `StaleReleaseError`; the raw two-connection overlap is in the engine tests |
@@ -369,7 +369,7 @@ All are in `tests/test_warehouse_core.py` under the same names, driven through `
 | `test_invalid_dependency_graph_does_not_stage_artifacts` | cyclic and unknown dependencies: `PlanError`, "Cycle or unknown dependency"; no new artifact |
 | `test_process_exit_on_both_sides_of_publication_commit` | a child patches `_commit` to exit before or after the real COMMIT; reopened release count 1 or 2 |
 | `test_concurrent_reader_sessions_remain_consistent` | four reader tasks during six publications; each read comes from one release; release count 7 |
-| `test_duckdb_memory_exhaustion_leaves_release_readable` | `SET memory_limit = '2MB'`: the run fails `RESOURCE_EXHAUSTED`, evidence count unchanged, reads work, a retry succeeds after the reset |
+| `test_duckdb_memory_exhaustion_leaves_release_readable` | `SET memory_limit = '16MB'` on the held instance (RUN: 2MB fails before any build): a build starts, the run fails `RESOURCE_EXHAUSTED`, evidence count unchanged, reads work, a retry succeeds after the reset |
 | `test_all_months_match_an_independent_python_oracle` | a Python oracle over `orders` and `lineitem` against the analyst read of REPORT |
 
 ## 5. Multi-agent system
@@ -477,9 +477,13 @@ An empty `products` list means all declared products and is for administrators. 
 
 `RunListRequestDTO` extends `IPageRequestDTO` (`dtos/request/page.py:8-12`): `limit` 1 to 100, default 20; `offset` at most 10,000; newest first. `PRODUCT_FETCH`: `limit` 1 to 1,000, default 100; `offset + limit` at most 10,000, else 422; `release` must match `^[0-9a-f]{32}$`. A client that pages keeps its `release`; once prune has retired it the answer is 404 and the client starts over. `products` holds at most 32 unique declared names. Body limits: `APISize.RUN_CREATE` 4 KiB, `APISize.MAINTENANCE_CREATE` 1 KiB.
 
+**Row values.** A product read returns values that JSON can carry and that do not change between calls: a decimal as its string form, date, time and timestamp values in ISO 8601 form, binary values in hexadecimal, NULL as null; integers, floats, booleans and strings pass unchanged. The conversion lives with the read DTOs.
+
+**Read timeout.** A product read runs under `WarehouseLimit.READ_TIMEOUT_SECONDS` (30). A read that exceeds it is interrupted and answered 503 `WAREHOUSE_BUSY`.
+
 ## 7. Configuration
 
-`Settings` (`configurations/runtime.py`) loses `scanner_socket`, `document_read`, `max_concurrent_uploads` and `bucket` with their variables (`CLAMD_SOCKET`, `DOCUMENT_SCAN_POLICY`, `LATTICE_DOCUMENT_READ`, `MAX_CONCURRENT_UPLOADS`, `STORAGE_BUCKET`). Changed and new fields, as field (variable, default): rule.
+`Settings` (`configurations/runtime.py`) loses `scanner_socket`, `document_read`, `max_concurrent_uploads` and `bucket` with their variables (`CLAMD_SOCKET`, `DOCUMENT_SCAN_POLICY`, `WAREHOUSE_DOCUMENT_READ`, `MAX_CONCURRENT_UPLOADS`, `STORAGE_BUCKET`). Changed and new fields, as field (variable, default): rule.
 
 - `environment` (`WAREHOUSE_ENV`, `development`): `production` or `development`.
 - `local_directory` (`WAREHOUSE_LOCAL_DIR`, `.local/warehouse`): replaces `LOCAL_DOCUMENT_DIR`.
@@ -497,7 +501,7 @@ An empty `products` list means all declared products and is for administrators. 
 
 `HOST`, `PORT`, `JWT_*`, `METRICS_TOKEN`, `DATABASE_URL`, `MONGO_URL`, `REDIS_URL` and `RATE_LIMIT_REDIS_URL` keep their names. `MOTHERDUCK_TOKEN` is read by DuckDB itself, never by `Settings`, and is never logged.
 
-**Production** (`WAREHOUSE_ENV=production`) requires the signing keys as today (`configurations/runtime.py:45-61`), `METRICS_TOKEN`, `WAREHOUSE_STAGE`, an absolute `WAREHOUSE_DATABASE` or an allowed `md:` name, and an explicit `WAREHOUSE_MEMORY_LIMIT`. There is no default memory limit: RUN measured 4.1 to 4.3 GB resident for a scale 1 refresh, and a failure in verification under 1 GB. `DATABASE_URL` and the shared Redis are no longer required (`configurations/runtime.py:43-44`, `scripts/verify_release.py:34-41`).
+**Production** (`WAREHOUSE_ENV=production`) requires the signing keys as today (`configurations/runtime.py:45-61`), `METRICS_TOKEN`, `WAREHOUSE_STAGE`, an absolute `WAREHOUSE_DATABASE` or an allowed `md:` name, and an explicit `WAREHOUSE_MEMORY_LIMIT`. There is no default: RUN measured 4.1 to 4.3 GB resident for a scale 1 refresh. `DATABASE_URL` and the shared Redis are no longer required (`configurations/runtime.py:43-44`, `scripts/verify_release.py:34-41`).
 
 **The rename**: distribution `verified-warehouse`; scripts `warehouse-api`, `warehouse-simulate`, `warehouse-agent-key`, `warehouse-token`, `warehouse-init`, `warehouse-demo`; every `LATTICE_` variable becomes `WAREHOUSE_` (`WAREHOUSE_ENV`, `WAREHOUSE_STAGE`, `WAREHOUSE_INGRESS_URL`, `WAREHOUSE_CONFIG_DIR`, `WAREHOUSE_TEST_DATABASE_URL`, `WAREHOUSE_TEST_REDIS_URL`); headers `x-warehouse-stage` and `x-warehouse-release`; marker `warehouse-release.sha256`; JWT issuer `warehouse` and audience `warehouse-api` (`utilities/security/jwt.py:38-39`); Mongo database `warehouse` (`constants/mongo.py:18`); MCP name `warehouse` (`constants/mcp.py:23`); history table `public.warehouse_migrations`; metric prefix `warehouse_`.
 
@@ -505,7 +509,7 @@ Entry points load only an explicit or current-directory `.env`. The bare `load_d
 
 ## 8. Operations
 
-**Service unit** `deploy/warehouse.service`: `ExecStart=/srv/warehouse/current/bin/python -I -m main`, `EnvironmentFile=/etc/warehouse/runtime.env`, `StateDirectory=warehouse` (database, lock and backups under `/var/lib/warehouse`), `Restart=on-failure`, `RestartSec=3`, `RestartPreventExitStatus=78`, a start limit of 5 in 300 s, `TimeoutStopSec=55`. `main.run()` maps `SIGTERM` to `signal.default_int_handler`, builds `uvicorn.Config(app, workers=1, proxy_headers=False, access_log=False, timeout_graceful_shutdown=45)`, runs `uvicorn.Server` and catches `KeyboardInterrupt`. uvicorn re-raises the signal after its shutdown: measured, status -15 without the mapping and 0 with it, the lifespan closing in both, also for a signal during startup (`LA/l05.out`). `WEB_CONCURRENCY` is ignored with a warning. `deploy/warehouse-mcp@.service` reads `/etc/warehouse/mcp-%i.env` and runs from `/srv/warehouse-mcp/%i/current`. The prune timer keeps pruning access logs; its allow-list (`scripts/timer_metrics.py:11,36`), its test parameter (`tests/test_monitoring.py:60`) and the alert expression (`deploy/monitoring/lattice.rules.yml:130-132`) change to `prune` alone, together.
+**Service unit** `deploy/warehouse.service`: `ExecStart=/srv/warehouse/current/bin/python -I -m main`, `EnvironmentFile=/etc/warehouse/runtime.env`, `StateDirectory=warehouse` (database, lock and backups under `/var/lib/warehouse`), `Restart=on-failure`, `RestartSec=3`, `RestartPreventExitStatus=78`, a start limit of 5 in 300 s, `TimeoutStopSec=55`. `main.run()` maps `SIGTERM` to `signal.default_int_handler`, builds `uvicorn.Config(app, workers=1, proxy_headers=False, access_log=False, timeout_graceful_shutdown=45)`, runs `CoordinatorServer(uvicorn.Server)` and catches `KeyboardInterrupt`. uvicorn re-raises the signal after its shutdown: measured, status -15 without the mapping and 0 with it, the lifespan closing in both (`LA/l05.out`). While `started` is false, `handle_exit` restores the default action and re-sends the signal. `WEB_CONCURRENCY` is ignored with a warning. `deploy/warehouse-mcp@.service` reads `/etc/warehouse/mcp-%i.env` and runs from `/srv/warehouse-mcp/%i/current`. The prune timer keeps pruning access logs; its allow-list (`scripts/timer_metrics.py:11,36`), its test parameter (`tests/test_monitoring.py:60`) and the alert expression (`deploy/monitoring/warehouse.rules.yml:130-132`) change to `prune` alone, together.
 
 **In-process maintenance**: `MaintenanceScheduler` ticks every 30 s and admits due runs as the system principal. Nothing is due at start.
 
@@ -521,11 +525,11 @@ Entry points load only an explicit or current-directory `.env`. The bare `load_d
 
 **Alerts** (`deploy/monitoring/warehouse.rules.yml`): the generic alerts are renamed; the four upload and scanner alerts (`:41-67`) go; new are `WarehouseNoActiveRelease`, `WarehouseRunFailing`, `WarehouseRunStuck`, `WarehousePublicationRateHigh`, `WarehousePruneOverdue`, `WarehouseBackupOverdue`, `WarehouseIntegrityFailed`, `WarehouseDiskLow`, `WarehouseRestartLoop`.
 
-**Release bundle and controller** (`deploy/build.sh`, `deploy/release.py`): renamed roots and wheel glob `verified_warehouse-*.whl`; PostgreSQL migrations run only when `DATABASE_URL` is set; the fixed 60 s activation wait (`scripts/verify_release.py:146`) becomes `--activation-seconds` (measured here for scale 1: generation 12.9 s, first release 5.9 s); before a rollback the controller runs `scripts.init --check` with the previous build and stops when that build cannot open the catalog, where today `deploy/release.py:117-139` would restart it into exit 78; MCP actions take `--agent`. Preflight builds the app with `open_warehouse=False`. Smoke reads the active release and starts one unforced run.
+**Release bundle and controller** (`deploy/build.sh`, `deploy/release.py`): renamed roots and wheel glob `verified_warehouse-*.whl`; PostgreSQL migrations run only when `DATABASE_URL` is set; the fixed 60 s activation wait (`scripts/verify_release.py:146`) becomes `--activation-seconds` (scale 1 here: 12.9 s generation, 5.9 s first release); before a rollback the controller runs `scripts.init --check` with the previous build and stops when that build cannot open the catalog (`deploy/release.py:117-139`); MCP actions take `--agent`. Preflight builds the app with `open_warehouse=False`. Smoke reads the active release and starts one unforced run.
 
-**CI** (`.github/workflows/checks.yml`): renamed variables and artifact; the `pg_dump` step (`:94-102`) goes; a step installs the TPC-H extension and sets `WAREHOUSE_TEST_REQUIRE_TPCH=1`; the adversarial suite runs 20 times. GitHub Actions, promtool and systemd are UNVERIFIED here.
+**CI** (`.github/workflows/checks.yml`): the `pg_dump` step (`:94-102`) goes; a step installs the TPC-H extension and sets `WAREHOUSE_TEST_REQUIRE_TPCH=1`; the adversarial suite runs 20 times. GitHub Actions, promtool and systemd are UNVERIFIED here.
 
-**Runbooks** (`docs/warehouse.md`): bootstrap with `warehouse-init`; a failed run by error code; exit 70; exit 75 and a held lock; exit 78; restore from a backup (stop, copy, start); access-log backups; disk full; catalog rollback; MotherDuck takeover.
+**Runbooks** (`docs/warehouse.md`): bootstrap with `warehouse-init`; a failed run by error code; exit 70; exit 75 and a held lock; exit 78; restore from a backup; access-log backups; disk full; catalog rollback; MotherDuck takeover.
 
 ## 9. Security
 
@@ -566,12 +570,12 @@ pytest in the scaffold's flat style. `tests/warehouse_fixtures.py` provides `cre
 
 Per layer, in `tests/test_warehouse_<name>.py`:
 
-- *Engine* (`engine`): the facts of `EF` and `LA` (listed in `tasks.md` 3.1) as tests, parametrised by target; `WAREHOUSE_TEST_MOTHERDUCK=md:<name>` adds MotherDuck, so the file doubles as its acceptance run.
+- *Engine* (`engine`): the facts of `EF` and `LA` (listed in `tasks.md` 3.1) as tests, parametrised by target; `WAREHOUSE_TEST_MOTHERDUCK=md:<name>` adds MotherDuck.
 - *Catalog* (`catalog`): every CHECK with its NULL variant; every repository UPDATE shape on the packaged script; the runner.
 - *Database utility* (`database`): lanes, cancellation, timeouts, the sidecar lock, a second process, exit 70 in a child.
 - *Utilities* (`utilities`): plan levels, the digest for every part of a definition, entitlement, pins and index.
 - *Repositories* (`repositories`): each statement, and each repository called as the wrong actor.
-- *Agents* (`core`, `hardening`): the 19 equivalents and RUN's named tests, among them `test_second_process_cannot_open_an_owned_database`, `test_prune_keeps_what_a_release_reader_or_candidate_holds`, `test_storage_stops_growing_under_refresh_and_prune`, `test_declared_products_can_change_between_releases` and `test_prune_during_a_build_keeps_its_staged_artifacts`.
+- *Agents* (`core`, `hardening`): the 19 equivalents; RUN's other tests keep RUN's names (`tasks.md` 11.1).
 - *Worker* (`worker`): admission, idempotency, slots, settle, timeouts, stale retry, shutdown.
 - *Lifecycle and operations* (`lifecycle`, `operations`): start without writing, first release, exit statuses, SIGTERM, one worker; backup, integrity, scheduler, readiness, metrics, `test_demo_runs_from_a_fresh_database`.
 - *HTTP* (`api`, `authorization`, and `tests/test_api_contract.py`): every operation and error status; the matrix; the generic guards re-homed from `tests/test_upload.py`.
@@ -584,7 +588,7 @@ Per layer, in `tests/test_warehouse_<name>.py`:
 - *Crash points*: a child killed with `os._exit` after the admission commit, after a staging commit, before and after the publish COMMIT, inside prune and before the backup rename; on reopening there is a complete release, a consistent journal and a bounded set of tables. A COMMIT that raises gives exit 70. `kill -9` during a run.
 - *Hostile input*: product and release names with quotes, semicolons, `../`, NUL and 10 kB of text; negative and huge windows; 33 products; extra fields; a 5 KiB body without a token.
 - *Authorisation bypass*: a squad claim against the agent's squad; an agent header with a privileged name; a refresh token; another squad's run urn; `force` through an agent; a janitor credential in the configuration.
-- *Resource exhaustion*: a 2 MB memory limit; a build beyond its timeout; 40 concurrent reads (503 beyond the backlog while readiness answers); 100 long-polls; an unwritable backup directory.
+- *Resource exhaustion*: a 16 MB memory limit; a build beyond its timeout; 40 concurrent reads (503 beyond the backlog while readiness answers); 100 long-polls; an unwritable backup directory.
 - *Agent-protocol abuse*: a wrong DTO type for each agent; a build task for another squad's product; a publish task with a foreign or finished `run_urn`, or a manifest missing a product; a certify call under the builder's name; a prune task while fenced.
 
 ## 11. Implementation plan
@@ -593,21 +597,21 @@ Per layer, in `tests/test_warehouse_<name>.py`:
 
 | # | Package | Owns | After | Verification |
 |---|---|---|---|---|
-| 1 | Rename | the 59 files naming the brand and the renamed units; `pyproject.toml`, `uv.lock` | | `make check`; pytest still gives 224 passed, 22 skipped |
-| 2 | Slice swap and contracts | the deletions and adaptations of `MAPS/upload-slice.md` sections 5.1, 5.2 and 5.5; `constants/`, `dtos/`, `configurations/`, `exceptions/app/warehouse/`; `application.py`; the `RELEASE_FETCH` slice answering 503; `mcp_server/`; the four `load_dotenv` sites; `pyproject.toml`, `.env.example`; `tests/conftest.py`, `tests/test_api_contract.py` | 1 | `make check` |
+| 1 | Rename | the 59 files naming the brand and the renamed units; `pyproject.toml`, `uv.lock` | | `make check` |
+| 2 | Slice swap and contracts | the deletions and adaptations of `MAPS/upload-slice.md` sections 5.1, 5.2 and 5.5; `constants/`, `dtos/`, `configurations/`, `exceptions/app/warehouse/`; `application.py`, `production.py`; the `RELEASE_FETCH` slice answering 503; `mcp_server/`; the four `load_dotenv` sites; `pyproject.toml`, `.env.example`; `tests/conftest.py`, `tests/test_api_contract.py` | 1 | `make check` |
 | 3 | Engine | `utilities/database/duckdb.py`, `migrations/warehouse/`, `tests/test_warehouse_{engine,catalog,database}.py` | 2 | `PY -m pytest -q tests/test_warehouse_{engine,catalog,database}.py` |
 | 4 | Domain utilities | `utilities/warehouse/`, `constants/warehouse/{product,source}.py`, `tests/test_warehouse_utilities.py` | 2 | `PY -m pytest -q tests/test_warehouse_utilities.py` |
-| 5 | Deployment tooling | `production.py`, `main.py`, `scripts/{verify_release,smoke_wheel}.py`, `deploy/`, `.github/`, `docs/{release,monitoring,mcp}.md`, `tests/test_{deployment,monitoring,release}.py` | 2 | `PY -m pytest -q tests/test_{deployment,monitoring,release}.py` |
+| 5 | Deployment tooling | `production.py`, `main.py`, `scripts/{verify_release,smoke_wheel}.py`, `deploy/`, `.github/`, `docs/{release,monitoring,mcp}.md`, `README.md:16,47`, `tests/test_{deployment,monitoring,release}.py` | 2 | `PY -m pytest -q tests/test_{deployment,monitoring,release}.py` |
 | 6 | Repositories | `repositories/warehouse/`, `factories/{repository,utility}.py`, `tests/test_warehouse_repositories.py` | 3, 4 | `PY -m pytest -q tests/test_warehouse_repositories.py` |
 | 7 | Agents | `agents/warehouse/`, `factories/agent.py`, `tests/warehouse_fixtures.py`, `tests/test_warehouse_{core,hardening}.py` | 6 | `PY -m pytest -q tests/test_warehouse_{core,hardening}.py` |
-| 8 | Worker and lifecycle | `services/warehouse/`, `application.py`, `controllers/health/routes.py`, `utilities/metrics.py`, `scripts/{init,demo,verify_backup}.py`, `tests/warehouse_fixtures.py`, `tests/test_warehouse_{worker,lifecycle,operations}.py`, `tests/test_runtime.py` | 5, 7 | `PY -m pytest -q tests/test_warehouse_{worker,lifecycle,operations}.py tests/test_runtime.py` |
+| 8 | Worker and lifecycle | `services/warehouse/`, `application.py`, `controllers/health/routes.py`, `utilities/metrics.py`, `scripts/{init,demo,verify_backup,smoke_wheel}.py`, `tests/warehouse_fixtures.py`, `tests/test_warehouse_{worker,lifecycle,operations}.py`, `tests/test_runtime.py` | 5, 7 | `PY -m pytest -q tests/test_warehouse_{worker,lifecycle,operations}.py tests/test_runtime.py` |
 | 9 | HTTP operations | the seven services, orchestrators and controllers; `constants/api/definition/`; `factories/{service,orchestrator}.py`; `scripts/token.py`, `scripts/simulation/`; `tests/test_warehouse_{api,authorization}.py`, `tests/test_mcp*.py` | 8 | `make check` |
-| 10 | Adversarial and crash | `tests/test_warehouse_{adversarial,crash}.py`; the CI step that repeats them | 8 | both files, 20 runs in a row |
-| 11 | Closing | `legacy/` (deleted), `README.md`, `docs/warehouse.md`, `pyproject.toml` | 9, 10 | `make check` and `openspec validate --all --strict` |
+| 10 | Adversarial and crash | `tests/test_warehouse_{adversarial,crash}.py`; the CI step that repeats them | 9 | both files, 20 runs in a row |
+| 11 | Closing | `legacy/` (deleted), `README.md`, `docs/warehouse.md`, `pyproject.toml` | 10 | `make check` and `openspec validate --all --strict` |
 
-Packages 1 and 2 are strictly sequential. Then 3, 4 and 5 run in parallel; 6, 7 and 8 follow in order; 9 and 10 run in parallel; 11 closes. Parallel packages share no file; a file named twice passes from the earlier owner to the later one.
+Packages 1 and 2 are strictly sequential. Then 3, 4 and 5 run in parallel, 5 also beside 6 and 7; 6 to 11 follow in order. Parallel packages share no file; a file named twice passes from the earlier owner to the later one.
 
-Seams keep the tree green. Package 1 excludes `legacy/` from ruff, which fails lint on it today. Package 2 defines every constant, DTO, setting, counter name and exception of all seven operations but only the `RELEASE_FETCH` definition, so `APIS`, the routes and the journeys always agree. It declares in `pyproject.toml` the `production` module, the `migrations.warehouse` package data and the scripts `warehouse-token`, `warehouse-init` and `warehouse-demo`; creates `tests/warehouse_fixtures.py` empty and loads it from `tests/conftest.py` as a plugin; re-homes the seven generic guards (`MAPS/upload-slice.md` section 5.5) onto `RELEASE_FETCH`; and gives the generic repository tests a model of their own. `controllers/api/v1/__init__.py` lets package 9 add routes without editing `application.py`. `duckdb==1.4.4` stays pinned; anything that needs the network happens in CI.
+Seams keep the tree green. Package 1 excludes `legacy/` from ruff, which fails lint on it today. Package 2 defines every constant, DTO, setting, counter name and exception of all seven operations but only the `RELEASE_FETCH` definition, so `APIS`, the routes and the journeys always agree. It creates `production.py` and declares in `pyproject.toml` that module, the `migrations.warehouse` package data and the scripts `warehouse-token`, `warehouse-init` and `warehouse-demo`; creates `tests/warehouse_fixtures.py` empty and loads it from `tests/conftest.py` as a plugin; re-homes the seven generic guards (`MAPS/upload-slice.md` section 5.5) onto `RELEASE_FETCH`; and gives the generic repository tests a model of their own. `controllers/api/v1/__init__.py` lets package 9 add routes without editing `application.py`. `duckdb==1.4.4` stays pinned; anything that needs the network happens in CI.
 
 ## 12. Risks, open questions and explicit non-goals
 
@@ -616,8 +620,8 @@ Seams keep the tree green. Package 1 excludes `legacy/` from ruff, which fails l
 - *MotherDuck is untested.* The lease, the probe, conflict behaviour, `duckdb_tables()` and `COPY FROM DATABASE` there are UNVERIFIED. It stays behind `WAREHOUSE_ALLOW_MOTHERDUCK=1`. Acceptance is `tests/test_warehouse_engine.py` against `md:` with a real token, run by the owner.
 - *DuckDB 1.4 lifecycle.* RUN notes that 1.4 left community support on 2026-11-17 and that MotherDuck will block 1.4 clients from March 2027. The engine version is part of the evidence, so an upgrade rebuilds everything.
 - *Engine faults.* One statement can invalidate the instance (section 3.3). The UPDATE-shape test and exit 70 on internal errors contain it.
-- *One process.* A restart interrupts the run in progress, and a long build delays other runs, though not reads. Accepted.
-- *Short pins.* A pin lasts one request, so paging can end in 404 (section 6.5); the publication-rate alert shows when this bites.
+- *One process.* A restart interrupts the run in progress; a long build delays other runs.
+- *Short pins.* Paging can end in 404 (section 6.5); the publication-rate alert shows when.
 - *Offline rename.* Renaming the distribution changes `uv.lock`. Whether `uv lock --offline` succeeds here is UNVERIFIED; the fallback is a relock in CI.
 - *Backup under concurrent writes* rests on one statement reading one snapshot. Package 8 tests a backup during a run.
 
@@ -630,4 +634,4 @@ Seams keep the tree green. Package 1 excludes `legacy/` from ruff, which fails l
 - `AgentAccessDTO.only`: a new field in a generic DTO. The generated matrix test and `blocked` give the same guarantee.
 - A first release after readiness: RUN requires it before requests are accepted. The activation window is configurable instead.
 
-**Non-goals**: converting prototype database files; migrating an existing Lattice PostgreSQL database; more than one coordinator process or uvicorn worker; caller-supplied SQL; products or sources beyond the four products, `FIXTURE` and `TPCH`; a login API (the identity provider stays external); upgrading DuckDB; the LLM explainer of failed runs, which decision 7 makes optional and which can be added later as a read-only operation.
+**Non-goals**: converting prototype database files; migrating an existing Lattice PostgreSQL database; more than one coordinator process or uvicorn worker; caller-supplied SQL; products or sources beyond the four products, `FIXTURE` and `TPCH`; a login API (the identity provider stays external); upgrading DuckDB, including RUN's move to 1.4.5, which needs the network (`tasks.md` 11.5); the optional LLM explainer of failed runs (decision 7).
