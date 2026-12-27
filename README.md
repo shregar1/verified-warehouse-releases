@@ -28,6 +28,31 @@ scale. Allow several GB of disk space at SF1 since historical versions are kept.
 Run a single demo process per database. Initial dependency and extension
 installation can require network access.
 
+## Run the server
+
+```sh
+uv run --locked python server.py
+```
+
+This starts the coordinator as an HTTP server on `127.0.0.1:8000`, so other
+programs query the warehouse without opening the DuckDB file. It takes the same
+`--db` and `--scale` options as the demo, plus `--host` and `--port`, and
+publishes a first release if the database has none. Interactive docs are at
+`/docs`.
+
+| Request | Result |
+| --- | --- |
+| `GET /health` | Source snapshot and active release ID |
+| `GET /release` | Active release and its artifact per product |
+| `GET /products` | Declared products with owner, dependencies, and grain |
+| `GET /products/{name}` | Row count and three sample rows from one pinned release |
+| `POST /refresh` with `{"products": [...]}` | Rebuilds those products and their consumers, then publishes |
+
+A refresh that loses a publication race returns 409 and can be retried. Decimal
+values are returned as strings. The server has no authentication and `/refresh`
+changes the warehouse, so keep it on a trusted network. Run one server per
+database and do not run the demo against the same file while it is up.
+
 ## Run the tests
 
 ```sh
