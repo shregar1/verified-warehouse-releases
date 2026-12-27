@@ -163,11 +163,15 @@ The system SHALL report builds, publications and prunes to the `warehouse` logge
 - **THEN** one line gives the number of tables it dropped
 
 ### Requirement: Commit failure ends the coordinator
-The coordinator MUST log at critical level and exit with status 70, without closing the database, when a commit raises or the engine reports an internal or fatal error. After any other error or interrupt it MUST roll back and report the error.
+The coordinator MUST log at critical level and exit with status 70, without closing the database, when a commit of the warehouse database raises or the engine reports an internal or fatal error. A commit that writes only into the attached backup copy is the one exception: its failure is a failed backup. After any other error or interrupt it MUST roll back and report the error.
 
 #### Scenario: Commit fails
-- **WHEN** a commit raises an error
+- **WHEN** a commit of the warehouse database raises an error
 - **THEN** the process exits with status 70 and never issues another statement
+
+#### Scenario: Backup copy cannot be committed
+- **WHEN** the copy into the attached backup database fails to commit
+- **THEN** the backup run fails with BACKUP_FAILED and the coordinator keeps serving
 
 #### Scenario: Rollback fails fatally
 - **WHEN** a statement fails and the rollback that follows reports a fatal engine error

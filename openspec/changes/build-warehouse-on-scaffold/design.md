@@ -36,12 +36,12 @@ The single CONTROL thread serialises every write to the pointer and the journal,
 1. `main.run()` builds the app and `Settings` validates (section 7). Invalid: exit 78.
 2. `compose_crew(settings)` builds the objects. `crew.open()` takes the sidecar lock `<database>.lock` (`fcntl.flock`, exclusive, non-blocking; busy: exit 75), connects (DuckDB lock conflict: exit 75), applies the engine settings and, in production, the lock-down.
 3. One read transaction inspects the catalog, and section 3.5 decides: migrate, continue or exit 78. A snapshot whose kind or scale differs from the settings: exit 78.
-4. `ReleaseIndex` is loaded from the pointer and the release rows.
-5. `md:` only: capability probe and lease (section 5.6).
+4. `md:` only: capability probe and lease (section 5.6).
+5. `ReleaseIndex` is loaded from the pointer and the release rows. This comes after the lease, because another holder can publish until then.
 6. No active release: a source snapshot is required (development generates it; production exits 78 and names `warehouse-init`). The coordinator agent then prunes, builds, verifies and publishes the first release before the lifespan yields. A failure exits 78.
 7. `ReleaseWorker` and `MaintenanceScheduler` start, the gate becomes `ACTIVE`, the lifespan yields.
 
-With a release present on a file target, steps 3 and 4 only read: no epoch bump, no journal write, no prune, no probe. Measured: such a start leaves the file byte-identical with the same mtime and no WAL (`LA/l03.out`, part F). This keeps RUN's rule that a restart serves from a full disk (RUN's claim, UNVERIFIED here).
+With a release present on a file target, steps 3 and 5 only read: no epoch bump, no journal write, no prune, no probe. Measured: such a start leaves the file byte-identical with the same mtime and no WAL (`LA/l03.out`, part F). This keeps RUN's rule that a restart serves from a full disk (RUN's claim, UNVERIFIED here).
 
 *One conflict with the decisions.* Decision 6 says unfinished runs "are marked failed at startup"; a write at start would break the rule above. Both hold: each process has an in-memory `boot_id`, stored on the runs it admits; from startup on, every read reports a `RUNNING` row of another boot as `FAILED` with `INTERRUPTED`, and the next admission or prune settles the row durably with a guarded update.
 
@@ -232,7 +232,7 @@ At startup: an empty database gets every script; an equal history causes no writ
 `DuckDBDatabaseUtility.transaction(lane, work, *, timeout=None, after_commit=None)` submits one synchronous function to the lane's pool and awaits it. On the pool thread: a new cursor; `BEGIN`, `work(session)` and `_commit(session)` in one `try`; then `after_commit()` on the same thread; the cursor is closed in `finally`.
 
 - `DuckDBSession` offers `rows`, `one`, `affected` and `execute`. All call `fetchall()`, because a half-fetched cursor stalls checkpointing commits (`MAPS/prototype.md`), and all check a cancel flag first.
-- `_commit` is the only place that issues `COMMIT`, and the patch point for tests. When `COMMIT` raises, or any statement raises `duckdb.InternalException` or `duckdb.FatalException`: `logging.getLogger("warehouse").critical(...)`, then `os._exit(70)` without closing the database.
+- `_commit` is where `transaction` issues `COMMIT`, and the patch point for tests. It sends one statement first, because DuckDB answers `COMMIT` on an aborted transaction without an error while discarding every write; that statement raises instead. When a commit of the warehouse database raises (an `autocommit` statement commits too), or any statement raises `duckdb.InternalException` or `duckdb.FatalException`: `logging.getLogger("warehouse").critical(...)`, then `os._exit(70)` without closing the database. The one exception is `COPY FROM DATABASE` into another database than the one the utility opened, the backup copy of section 8: its failed commit writes nothing to the warehouse and is an ordinary error.
 - Any other exception: `ROLLBACK` with `duckdb.Error` suppressed, then re-raise.
 - Cancellation and timeouts never abandon a thread and never await a second hop. The awaiting side sets the flag, calls `cursor.interrupt()` unless the session is committing (a per-session lock orders the two), waits for the thread, then raises. An interrupt ends a running statement in about half a second (`EF` F5) and does nothing between statements (`EF` F6), hence the flag. Whether the transaction committed is learnt from the catalog, never from the exception.
 - `read(work)` is the same on the READ lane and ends with `ROLLBACK`.
@@ -471,7 +471,7 @@ One class and one registry key per operation at each layer. The controller binds
 
 Idempotency uses the body field `request_urn`, a UUID, because the MCP backend and the simulation client send a random `Idempotency-Key` header with every call (`mcp_server/backend.py:69`, `utilities/simulation/client.py:96-102`). The journal stores the SHA-256 of subject, agent and `request_urn` as `request_key`, and the digest of the canonical body as `request_digest`.
 
-An empty `products` list means all declared products and is for administrators. A caller who is not an administrator names products of exactly one squad, which becomes `run.squad`. Runs are visible to administrators and to callers of that squad; others get 404.
+An empty `products` list means all declared products and is for administrators. A caller who is not an administrator names products of exactly one squad, which becomes `run.squad`. Runs are visible to administrators and to callers of that squad; others get 404. A run an administrator starts without an agent has no squad, whatever it names, so only administrators see it.
 
 ### 6.5 Pagination and row limits
 
@@ -514,7 +514,7 @@ Entry points load only an explicit or current-directory `.env`. The bare `load_d
 **In-process maintenance**: `MaintenanceScheduler` ticks every 30 s and admits due runs as the system principal. Nothing is due at start.
 
 - *Prune*: section 4.5.
-- *Backup*, file targets only, MAINTENANCE lane: `ATTACH '<dir>/warehouse-<stamp>.duckdb.partial' AS backup_target`, `COPY FROM DATABASE <current> TO backup_target`, `DETACH backup_target`. Then a child process (`python -I -m scripts.verify_backup`) opens the copy read-only and runs the integrity queries, the copy is renamed, and copies beyond `WAREHOUSE_BACKUP_KEEP` are removed. Measured with a reader open and under lock-down (`LA/l03.out`, part E). On `md:` the run fails `BACKUP_FAILED`.
+- *Backup*, file targets only, MAINTENANCE lane: `ATTACH '<dir>/warehouse-<stamp>.duckdb.partial' AS backup_target`, `COPY FROM DATABASE <current> TO backup_target`, `DETACH backup_target`, each in an `autocommit` call of its own and the detach in the caller's `finally`; a `duckdb.Error` of the first two is `BACKUP_FAILED`. An existing `<partial>.wal` after the detach means the copy is not whole (measured: a checkpoint that fails on a full volume leaves the data in that log and `DETACH` raises nothing): both files are removed and the run fails `BACKUP_FAILED`. Then a child process (`python -I -m scripts.verify_backup`) opens the copy read-only and runs the integrity queries, the copy is renamed, and copies beyond `WAREHOUSE_BACKUP_KEEP` are removed. Measured with a reader open and under lock-down (`LA/l03.out`, part E). On `md:` the run fails `BACKUP_FAILED`.
 - *Integrity*, `VerifierAgent.run(AuditTaskDTO)`: the pointer joins a release; every artifact of the active manifest has its table, row, evidence and matching inputs; identifiers match their patterns; no table named like an artifact lacks a catalog row; and the row count and fingerprint of every artifact table, recomputed with the expression `certify` uses, equal those in its evidence. A fault fails the run and raises an alert. Readiness is unaffected.
 
 **Engine settings**: `threads` and `memory_limit`; in production on a file also `allowed_directories` (database, backup and temp directories), `enable_external_access = false` and `lock_configuration = true` (`LA/l03.out`, part G). The TPC-H extension is loaded only inside source generation.

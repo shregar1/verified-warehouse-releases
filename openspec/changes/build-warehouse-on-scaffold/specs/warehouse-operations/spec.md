@@ -60,6 +60,10 @@ Pruning, backup and integrity checks SHALL run inside the coordinator process, o
 - **WHEN** a backup runs
 - **THEN** a copy is written under a temporary name, opened read-only by a separate process, checked, renamed, and older copies beyond the retention count are removed
 
+#### Scenario: Backup copy is incomplete
+- **WHEN** the copy fails, or leaves a write-ahead log behind after it is detached
+- **THEN** the run fails with BACKUP_FAILED, the partial files are removed and no earlier copy is deleted
+
 #### Scenario: Backup on MotherDuck
 - **WHEN** a backup is requested on a MotherDuck database
 - **THEN** the run fails with BACKUP_FAILED and nothing is written
