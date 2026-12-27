@@ -1,31 +1,40 @@
+import io
+import os
+import re
+import signal
+import sys
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from subprocess import DEVNULL, PIPE, Popen
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from threading import Event, Thread, Timer
+from unittest.mock import ANY, patch
+from urllib.request import urlopen
 
 from fastapi.testclient import TestClient
 
+import server
 from demo import REPORT, SHARED
 from products import PRODUCTS
 from server import create_app
-from warehouse import StaleRelease, Warehouse
+from warehouse import ContractError, StaleRelease, Warehouse
 
-
-def quiet(_message):
-    pass
+HERE = Path(__file__).parent
 
 
 class ServerTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
+    def setUp(self):
         scratch = TemporaryDirectory()
-        cls.addClassCleanup(scratch.cleanup)
-        cls.warehouse = Warehouse(Path(scratch.name) / "test.duckdb", 0.01)
-        cls.client = TestClient(create_app(cls.warehouse))
+        self.addCleanup(scratch.cleanup)
+        self.path = Path(scratch.name) / "test.duckdb"
+        self.warehouse = Warehouse(self.path, 0.01)
+        self.addCleanup(lambda: self.warehouse.close())
+        self.client = TestClient(create_app(self.warehouse))
 
     def test_serves_nothing_before_the_first_release_then_reads_and_refreshes(self):
         warehouse, client = self.warehouse, self.client
-        self.assertEqual(client.get("/health").json()["release"], None)
+        self.assertEqual(client.get("/health").json(), {"status": "ok", "source": warehouse.source, "release": None})
         self.assertEqual(client.get("/release").status_code, 503)
         self.assertEqual(client.get(f"/products/{REPORT}").status_code, 503)
 
@@ -33,15 +42,25 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(first["artifacts"].keys(), PRODUCTS.keys())
         self.assertEqual(client.get("/release").json(), first)
         self.assertEqual(client.get("/health").json()["release"], first["id"])
-        self.assertEqual(client.get("/products").json().keys(), PRODUCTS.keys())
+        with patch.object(warehouse, "connection", side_effect=ContractError), self.assertRaises(ContractError):
+            client.get("/health")  # the liveness check has to fail with the database
+        listed = client.get("/products").json()
+        self.assertEqual(listed.keys(), PRODUCTS.keys())
+        self.assertEqual(listed[REPORT], {"owner": "Reporting", "grain": ["month"],
+                                          "dependencies": ["daily_region_sales", "daily_shipmode_performance"]})
 
         reader = warehouse.reader()
-        body = client.get(f"/products/{REPORT}").json()
+        with patch.object(warehouse, "active", wraps=warehouse.active) as read:
+            body = client.get(f"/products/{REPORT}").json()
+        read.assert_called_once()  # so count and sample come from one release
         self.assertEqual(body["release"], first["id"])
         self.assertEqual(body["artifact"], first["artifacts"][REPORT])
         self.assertEqual(body["rows"], reader.count(REPORT))
         month, booked_net, shipped, on_time = reader.sample(REPORT)[0]
         self.assertEqual(body["sample"][0], [month.isoformat(), str(booked_net), shipped, on_time])
+
+        with patch.dict(PRODUCTS, {"declared_later": PRODUCTS[REPORT]}):
+            self.assertEqual(client.get("/products/declared_later").status_code, 404)
 
         second = client.post("/refresh", json={"products": [SHARED]}).json()
         self.assertNotEqual(second["id"], first["id"])
@@ -51,10 +70,167 @@ class ServerTests(unittest.TestCase):
         with patch.object(warehouse, "publish", side_effect=StaleRelease("superseded")):
             self.assertEqual(client.post("/refresh", json={}).status_code, 409)
         self.assertEqual(warehouse.active().id, second["id"])
+        with patch.object(warehouse, "prune", side_effect=ContractError):
+            self.assertEqual(client.post("/refresh", json={}).status_code, 500)
+        # A failed refresh does not block the next, and an empty one rebuilds nothing.
+        self.assertEqual(client.post("/refresh", json={}).json()["artifacts"], second["artifacts"])
 
     def test_rejects_unknown_products(self):
         self.assertEqual(self.client.get("/products/nope").status_code, 404)
         self.assertEqual(self.client.post("/refresh", json={"products": ["nope"]}).status_code, 422)
+        self.assertEqual(self.client.post("/refresh", json={"product": [SHARED]}).status_code, 422)
+        self.assertIsNone(self.warehouse.active().id)
+
+    def test_refreshes_keep_at_most_the_release_they_replace(self):
+        for _ in range(4):
+            self.assertEqual(self.client.post("/refresh", json={"products": [SHARED]}).status_code, 200)
+        with self.warehouse.connection() as connection:
+            versions = connection.execute(
+                "SELECT count(*) FROM duckdb_tables() WHERE table_name LIKE 'artifact\\_%' ESCAPE '\\'"
+            ).fetchone()[0]
+        self.assertEqual(versions, 2 * len(PRODUCTS))
+
+    def test_overlapping_refresh_is_rejected_before_it_builds(self):
+        building, finish, build = Event(), Event(), self.warehouse.build
+        served = self.client.post("/refresh", json={}).json()["id"]
+
+        def slow_build(*args, **kwargs):
+            candidate = build(*args, **kwargs)
+            building.set()  # only now: a prune by the overlapping request would drop what this build made
+            finish.wait(timeout=30)
+            return candidate
+
+        def refresh():
+            statuses.append(self.client.post("/refresh", json={"products": [SHARED]}).status_code)
+
+        # Entering the client gives all requests one event loop, as in a server, so a refresh that blocks it is noticed.
+        with self.client, patch.object(self.warehouse, "build", side_effect=slow_build) as builds:
+            statuses = []
+            first = Thread(target=refresh)
+            first.start()
+            self.assertTrue(building.wait(timeout=30))
+            second = self.client.post("/refresh", json={})
+            self.assertEqual(self.client.get(f"/products/{REPORT}").json()["release"], served)
+            finish.set()
+            first.join(timeout=60)
+        self.assertEqual((second.status_code, second.json()["detail"]), (409, "Another refresh is running"))
+        self.assertEqual((statuses, builds.call_count), ([200], 1))
+        self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
+
+    def test_token_guards_everything_but_health(self):
+        app = create_app(self.warehouse, token="s3cr\u00e9t")
+        client = TestClient(app, client=("127.0.0.1", 50000))  # as from a proxy on this machine
+        health = client.get("/health")
+        self.assertEqual((health.status_code, health.headers["connection"]), (200, "close"))
+        guarded = [("GET", "/release"), ("GET", "/products"), ("GET", f"/products/{REPORT}"), ("POST", "/refresh"),
+                   ("GET", "/docs"), ("GET", "/openapi.json"), ("GET", "/health/"), ("GET", "/no-such-page")]
+
+        def unread():
+            raise AssertionError("the body of a refused request was read")
+            yield
+
+        for value in (None, "Bearer wrong", "Bearer wr\u00f6ng", "Bearer s3cr\u00e9tx", "Bearer S3cr\u00e9t"):
+            headers = {"Content-Type": "application/json"} | ({"Authorization": value.encode()} if value else {})
+            for method, path in guarded:
+                response = client.request(method, path, headers=headers, content=unread())
+                self.assertEqual((response.status_code, response.headers["connection"]), (401, "close"), (path, value))
+                self.assertEqual(response.headers["www-authenticate"], "Bearer")
+        self.assertIsNone(self.warehouse.active().id)
+        allowed = {"Authorization": "Bearer s3cr\u00e9t".encode()}
+        self.assertEqual(client.post("/refresh", headers=allowed, json={}).status_code, 200)
+        self.assertEqual(client.get("/release", headers=allowed).status_code, 200)
+        odd = TestClient(create_app(self.warehouse, token="\udce9"))  # how os.environ holds a byte that is not UTF-8
+        self.assertEqual(odd.get("/health").status_code, 200)
+
+    def test_refuses_to_listen_beyond_this_machine_without_a_token(self):
+        for host, environment in (("0.0.0.0", {}), ("192.0.2.1", {"WAREHOUSE_TOKEN": " \n"}), ("", {})):
+            errors = io.StringIO()
+            with (
+                self.subTest(host=host),
+                patch.object(sys, "argv", ["server.py", "--host", host]),
+                patch.dict(os.environ, environment, clear=True),
+                patch.object(server, "Warehouse") as opened,
+                patch.object(server.uvicorn, "run"),  # a regression must fail here, not start listening
+                redirect_stderr(errors),
+                self.assertRaises(SystemExit),
+            ):
+                server.main()
+            opened.assert_not_called()
+            self.assertIn("WAREHOUSE_TOKEN", errors.getvalue())
+
+    def test_process_publishes_serves_and_stops_on_sigterm(self):
+        self.warehouse.build(self.warehouse.active(), ())  # an earlier start that died before publishing
+        self.warehouse.close()
+        command = [sys.executable, "server.py", "--db", str(self.path), "--scale", "0.01", "--port", "0"]
+        # no_proxy: urlopen would send its request to a proxy that this machine has configured.
+        self.enterContext(patch.dict(os.environ, {"WAREHOUSE_TOKEN": " \n", "WEB_CONCURRENCY": "4", "no_proxy": "*"}))
+        log = ""
+        with Popen(command, cwd=HERE, stdout=DEVNULL, stderr=PIPE, text=True) as process:
+            watchdog = Timer(120, process.kill)
+            self.addCleanup(watchdog.cancel)
+            watchdog.start()
+            for line in process.stderr:
+                log += line
+                if "Uvicorn running on" in line:
+                    with urlopen(re.search(r"http://[\d.:]+", line)[0] + "/release", timeout=60) as response:
+                        self.assertEqual(response.status, 200)
+                    process.terminate()
+        self.assertEqual(process.returncode, 0, log)
+        self.assertRegex(log, rf"(?s)No WAREHOUSE_TOKEN.*PRUNED {len(PRODUCTS)} .*START.*PUBLISHED")  # in this order
+        self.assertFalse(Path(f"{self.path}.wal").exists())  # closed, not only killed
+
+    def run_main(self, token, serve):
+        """Run main() on the test's own warehouse, with serve(app) in place of a listening server."""
+        for stop in (signal.SIGINT, signal.SIGTERM):
+            self.addCleanup(signal.signal, stop, signal.getsignal(stop))
+        folder = self.path.with_name("new")
+        with (
+            patch.object(sys, "argv", ["server.py", "--db", f"{folder}/x", "--host", "localhost", "--port", "8001"]),
+            patch.dict(os.environ, {"WAREHOUSE_TOKEN": token}),
+            patch.object(server, "Warehouse", return_value=self.warehouse),
+            patch.object(server.logging, "basicConfig"),
+            patch.object(server.uvicorn, "run", side_effect=serve) as served,
+        ):
+            server.main()
+        served.assert_called_once_with(ANY, host="localhost", port=8001, workers=1)
+        self.assertTrue(folder.exists())  # a fresh checkout has no .demo either
+        self.warehouse.active()  # left open: closing it under a refresh that a second Ctrl-C outran would hang
+
+    def test_sigterm_ends_start_up_at_once_and_serving_in_order(self):
+        # An interrupt instead of the default action would wait for the first build.
+        def current():
+            return signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)
+
+        before, handlers = current(), []
+
+        def record(*_args, **_options):
+            handlers.append(current())
+
+        with patch.object(self.warehouse, "publish", side_effect=record):
+            self.run_main("token", record)
+        self.assertEqual(handlers, [before, (signal.SIG_IGN, signal.SIG_IGN)])
+
+    def test_first_build_that_fails_ends_the_start(self):
+        with patch.object(self.warehouse, "build", side_effect=ContractError), self.assertRaises(ContractError):
+            self.run_main("token", None)
+
+    def test_main_requires_the_token_and_writes_nothing_when_a_release_exists(self):
+        self.client.post("/refresh", json={})
+        self.warehouse.build(self.warehouse.active(), (SHARED,))  # a refresh that died before publishing
+        self.warehouse.close()
+        written = self.path.stat().st_mtime_ns
+        self.warehouse = Warehouse(self.path, 0.01)
+
+        def serve(app, **_options):
+            client = TestClient(app)
+            self.assertEqual(client.get("/release").status_code, 401)
+            self.assertEqual(client.get("/release", headers={"Authorization": "Bearer token"}).status_code, 200)
+
+        with patch.dict(PRODUCTS, {"declared_later": PRODUCTS[REPORT]}):  # as after a deploy that adds a product
+            self.run_main(" token\n", serve)
+        # A start has to work where nothing can be written, so what that refresh left waits for the next one's prune.
+        self.assertFalse(Path(f"{self.path}.wal").exists())
+        self.assertEqual(self.path.stat().st_mtime_ns, written)
 
 
 if __name__ == "__main__":

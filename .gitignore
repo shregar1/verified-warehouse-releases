@@ -4,5 +4,4 @@ __pycache__/
 .env
 
 # Generated databases at custom demo paths
-*.duckdb
-*.duckdb.wal
+*.duckdb*
