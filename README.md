@@ -244,3 +244,5 @@ commits, and abrupt process exit on both sides of the publication commit, and
 run the demo and the server as programs.
 
 [Design note](design-note.pdf) · [OpenSpec requirements](openspec/specs/)
+
+[Operations and recovery](OPERATIONS.md)
