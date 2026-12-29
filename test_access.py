@@ -1,0 +1,127 @@
+import os
+import sqlite3
+import unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
+
+from fastapi.testclient import TestClient
+
+from access import MAX_BODY
+from accounts import SESSION_SECONDS
+from server import create_app
+from warehouse import ContractError, PublicationError
+
+
+def bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+class AccessTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(TemporaryDirectory())
+        self.warehouse = Mock(path=str(Path(folder) / "db"))
+        self.clock = Mock(return_value=0)
+        self.client = self.start()
+        self.admin = bearer("operator")
+        self.user = {"username": "test.user", "password": "local test only!"}
+
+    def start(self):
+        return self.enterContext(TestClient(create_app(self.warehouse, "read", "operator", clock=self.clock),
+                                            raise_server_exceptions=False))
+
+    def login(self, client):
+        response = client.post("/auth/login", json=self.user)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        return response.json()["access_token"]
+
+    def test_fail_closed_and_separate_roles(self):
+        for token in (None, " ", " operator "):
+            with self.assertRaises(ValueError):
+                create_app(self.warehouse, token, "operator")
+        for method, url in [("POST", "/refresh"), ("POST", "/auth/users"), ("DELETE", "/auth/users/user")]:
+            self.assertEqual(self.client.request(method, url).status_code, 401)
+            self.assertEqual(self.client.request(method, url, headers=bearer("read")).status_code, 403)
+        self.warehouse.prune.assert_not_called()
+        self.assertEqual(self.client.get("/products", headers=bearer("read")).status_code, 200)
+        self.assertEqual(self.client.post("/auth/logout", headers=self.admin).status_code, 400)
+
+    def test_session_storage_reopen_logout_expiry_and_removal(self):
+        response = self.client.post("/auth/users", headers=self.admin, json=self.user)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json(), {"username": self.user["username"], "role": "reader"})
+        self.assertEqual(self.client.post("/auth/users", headers=self.admin, json=self.user).status_code, 409)
+        token = self.login(self.client)
+        reopened = self.start()
+        auth = bearer(token)
+        self.assertEqual(reopened.get("/auth/me", headers=auth).json(), response.json())
+        self.assertEqual(reopened.post("/refresh", json={}, headers=auth).status_code, 403)
+        path = Path(self.warehouse.path + ".auth.sqlite3")
+        self.assertEqual(os.stat(path).st_mode & 0o077, 0)
+        with closing(sqlite3.connect(path)) as db:
+            stored = db.execute("SELECT salt, verifier, digest FROM users, sessions").fetchone()
+            self.assertEqual([len(value) for value in stored], [16, 32, 32])
+        for secret in (self.user["password"], token):
+            self.assertNotIn(secret.encode(), path.read_bytes())
+        self.assertEqual(reopened.post("/auth/logout", headers=auth).status_code, 200)
+        self.assertEqual(self.client.get("/auth/me", headers=auth).status_code, 401)
+        other = bearer(self.login(reopened))
+        with patch("accounts.time", return_value=2**34 + SESSION_SECONDS):
+            self.assertEqual(reopened.get("/auth/me", headers=other).status_code, 401)
+        self.assertEqual(reopened.delete("/auth/users/test.user", headers=self.admin).status_code, 200)
+        self.assertEqual(self.client.get("/auth/me", headers=other).status_code, 401)
+
+    def test_operator_and_invalid_login(self):
+        account = {**self.user, "role": "operator"}
+        self.assertEqual(self.client.post("/auth/users", headers=self.admin, json=account).status_code, 201)
+        wrong = self.client.post("/auth/login", json={**self.user, "password": "not the password"})
+        missing = self.client.post("/auth/login", json={**self.user, "username": "unknown"})
+        self.assertEqual((wrong.status_code, wrong.json()), (401, missing.json()))
+        self.assertEqual(missing.status_code, 401)
+        auth = bearer(self.login(self.client))
+        self.assertEqual(self.client.get("/auth/me", headers=auth).json()["role"], "operator")
+        self.assertEqual(self.client.delete("/auth/users/test.user", headers=auth).status_code, 409)
+        self.assertEqual(self.client.post("/auth/users", headers=auth, json=self.user).status_code, 409)
+
+    def test_size_limits(self):
+        for content in (b"x" * (MAX_BODY + 1), iter([b" " * MAX_BODY, b"{}"])):
+            response = self.client.post("/refresh", headers={**self.admin, "Content-Type": "application/json"},
+                                        content=content)
+            self.assertEqual(response.status_code, 413, response.text)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+        for products in (["line_financials"] * 33, ["a" * 65]):
+            response = self.client.post("/refresh", headers=self.admin, json={"products": products})
+            self.assertEqual(response.status_code, 422)
+        self.warehouse.prune.assert_not_called()
+
+    def test_rolling_budgets_and_retry(self):
+        self.warehouse.publish.return_value = Mock(id="ok", artifacts={})
+        for _ in range(10):
+            self.assertEqual(self.client.post("/refresh", json={}, headers=self.admin).status_code, 200)
+            self.assertEqual(self.client.post("/auth/login", json={}).status_code, 422)
+        for path in ("/refresh", "/auth/login"):
+            response = self.client.post(path, json={}, headers=self.admin)
+            self.assertEqual(response.status_code, 429)
+            self.assertEqual(response.headers["retry-after"], "60")
+        self.assertEqual(self.warehouse.prune.call_count, 10)
+        self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
+        self.clock.return_value = 60
+        self.assertEqual(self.client.post("/refresh", json={}, headers=self.admin).status_code, 200)
+
+    def test_errors_and_health_hide_internals(self):
+        private = "internal-private-value"
+        self.warehouse.reader.side_effect = PublicationError(private)
+        self.warehouse.prune.side_effect = ContractError(private)
+        self.warehouse.active.side_effect = RuntimeError(private)
+        with self.assertLogs("server"):
+            responses = [self.client.get("/release", headers=self.admin),
+                         self.client.post("/refresh", headers=self.admin, json={}),
+                         self.client.get("/health"),
+                         self.client.post("/auth/login", json={"password": private}),
+                         self.client.get("/products")]
+        self.assertEqual([r.status_code for r in responses], [503, 500, 500, 422, 401])
+        for response in responses:
+            self.assertNotIn(private, response.text)
+            self.assertEqual(response.headers["cache-control"], "no-store")

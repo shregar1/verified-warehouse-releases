@@ -67,31 +67,19 @@ The server SHALL prune before every build: before the first build at start and b
 - **THEN** it removes that run's artifact versions before it builds
 
 ### Requirement: Access control
-When an access token is configured, the server SHALL require it as a bearer token on every request except the health check. It SHALL answer a request that lacks it without reading the request body, and close the connection. It SHALL ignore whitespace around the configured token. Without a configured token, it SHALL refuse to listen on any address other than the local machine.
+The server SHALL require a reader token at startup on every address. It SHALL require a valid bearer for all requests except health and login. Only operators SHALL refresh or administer users. The server SHALL trim configured credentials and refuse duplicate service credentials.
 
 #### Scenario: Token is missing or wrong
-- **WHEN** a token is configured and any path other than the health check is requested without it or with a different one
-- **THEN** the server answers 401, returns no data, and starts no build
-
-#### Scenario: Request body without the token
-- **WHEN** a request without the token carries a body, whatever its size or content
-- **THEN** the server answers without reading or parsing the body, and closes the connection
+- **WHEN** a protected request within the rate budget lacks a valid bearer
+- **THEN** the server answers 401 before reading its body and closes the connection
 
 #### Scenario: Health check needs no token
-- **WHEN** a token is configured and the health check is requested without it
-- **THEN** the server answers with the source snapshot and the active release id, and closes the connection
+- **WHEN** the database is available and a caller requests health
+- **THEN** the server returns only a status of ok
 
-#### Scenario: Token ends in a newline
-- **WHEN** the configured token ends in a newline, as a secret read from a file often does
-- **THEN** the token without the newline is the one the server accepts
-
-#### Scenario: Exposed without a token
-- **WHEN** the server is started on a non-local address with no token configured, or with one that is only whitespace
-- **THEN** it exits with an error before opening the database
-
-#### Scenario: Local without a token
-- **WHEN** the server starts on the local machine with no token configured
-- **THEN** it logs a warning that any caller that reaches the port can read and refresh
+#### Scenario: Token is missing at startup
+- **WHEN** the server starts with no reader credential or one that is only whitespace
+- **THEN** it exits before opening the database even on loopback
 
 ### Requirement: Server lifecycle
 The server SHALL be the single coordinator process for its database. It SHALL publish a first release before accepting requests when the database has none, and SHALL NOT change a database that has one until a refresh asks it to. When it is interrupted or told to terminate while it accepts requests, it SHALL finish requests in progress, unless a further interrupt cuts them short, and exit with status 0, with everything it published on disk.

@@ -10,7 +10,7 @@ from subprocess import DEVNULL, PIPE, Popen
 from tempfile import TemporaryDirectory
 from threading import Event, Thread, Timer
 from unittest.mock import ANY, patch
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 from fastapi.testclient import TestClient
 
@@ -30,18 +30,19 @@ class ServerTests(unittest.TestCase):
         self.path = Path(scratch.name) / "test.duckdb"
         self.warehouse = Warehouse(self.path, 0.01)
         self.addCleanup(lambda: self.warehouse.close())
-        self.client = TestClient(create_app(self.warehouse))
+        self.client = TestClient(create_app(self.warehouse, "reader", "operator"),
+                                 headers={"Authorization": "Bearer operator"})
 
     def test_serves_nothing_before_the_first_release_then_reads_and_refreshes(self):
         warehouse, client = self.warehouse, self.client
-        self.assertEqual(client.get("/health").json(), {"status": "ok", "source": warehouse.source, "release": None})
+        self.assertEqual(client.get("/health").json(), {"status": "ok"})
         self.assertEqual(client.get("/release").status_code, 503)
         self.assertEqual(client.get(f"/products/{REPORT}").status_code, 503)
 
         first = client.post("/refresh", json={}).json()
         self.assertEqual(first["artifacts"].keys(), PRODUCTS.keys())
         self.assertEqual(client.get("/release").json(), first)
-        self.assertEqual(client.get("/health").json()["release"], first["id"])
+        self.assertEqual(client.get("/health").json(), {"status": "ok"})
         with patch.object(warehouse, "connection", side_effect=ContractError), self.assertRaises(ContractError):
             client.get("/health")  # the liveness check has to fail with the database
         listed = client.get("/products").json()
@@ -118,10 +119,10 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
 
     def test_token_guards_everything_but_health(self):
-        app = create_app(self.warehouse, token="s3cr\u00e9t")
+        app = create_app(self.warehouse, token="s3cr\u00e9t", operator_token="operator")
         client = TestClient(app, client=("127.0.0.1", 50000))  # as from a proxy on this machine
         health = client.get("/health")
-        self.assertEqual((health.status_code, health.headers["connection"]), (200, "close"))
+        self.assertEqual(health.json(), {"status": "ok"})
         guarded = [("GET", "/release"), ("GET", "/products"), ("GET", f"/products/{REPORT}"), ("POST", "/refresh"),
                    ("GET", "/docs"), ("GET", "/openapi.json"), ("GET", "/health/"), ("GET", "/no-such-page")]
 
@@ -137,13 +138,14 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual(response.headers["www-authenticate"], "Bearer")
         self.assertIsNone(self.warehouse.active().id)
         allowed = {"Authorization": "Bearer s3cr\u00e9t".encode()}
-        self.assertEqual(client.post("/refresh", headers=allowed, json={}).status_code, 200)
+        self.assertEqual(client.post("/refresh", headers=allowed, json={}).status_code, 403)
+        self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
         self.assertEqual(client.get("/release", headers=allowed).status_code, 200)
         odd = TestClient(create_app(self.warehouse, token="\udce9"))  # how os.environ holds a byte that is not UTF-8
         self.assertEqual(odd.get("/health").status_code, 200)
 
-    def test_refuses_to_listen_beyond_this_machine_without_a_token(self):
-        for host, environment in (("0.0.0.0", {}), ("192.0.2.1", {"WAREHOUSE_TOKEN": " \n"}), ("", {})):
+    def test_refuses_to_listen_without_a_token(self):
+        for host, environment in (("127.0.0.1", {}), ("0.0.0.0", {}), ("192.0.2.1", {"WAREHOUSE_TOKEN": " \n"}), ("", {})):
             errors = io.StringIO()
             with (
                 self.subTest(host=host),
@@ -163,7 +165,7 @@ class ServerTests(unittest.TestCase):
         self.warehouse.close()
         command = [sys.executable, "server.py", "--db", str(self.path), "--scale", "0.01", "--port", "0"]
         # no_proxy: urlopen would send its request to a proxy that this machine has configured.
-        self.enterContext(patch.dict(os.environ, {"WAREHOUSE_TOKEN": " \n", "WEB_CONCURRENCY": "4", "no_proxy": "*"}))
+        self.enterContext(patch.dict(os.environ, {"WAREHOUSE_TOKEN": "read-test", "WAREHOUSE_OPERATOR_TOKEN": "", "WEB_CONCURRENCY": "4", "no_proxy": "*"}))
         log = ""
         with Popen(command, cwd=HERE, stdout=DEVNULL, stderr=PIPE, text=True) as process:
             watchdog = Timer(120, process.kill)
@@ -172,11 +174,12 @@ class ServerTests(unittest.TestCase):
             for line in process.stderr:
                 log += line
                 if "Uvicorn running on" in line:
-                    with urlopen(re.search(r"http://[\d.:]+", line)[0] + "/release", timeout=60) as response:
+                    url = re.search(r"http://[\d.:]+", line)[0] + "/release"
+                    with urlopen(Request(url, headers={"Authorization": "Bearer read-test"}), timeout=60) as response:
                         self.assertEqual(response.status, 200)
                     process.terminate()
         self.assertEqual(process.returncode, 0, log)
-        self.assertRegex(log, rf"(?s)No WAREHOUSE_TOKEN.*PRUNED {len(PRODUCTS)} .*START.*PUBLISHED")  # in this order
+        self.assertRegex(log, rf"(?s)PRUNED {len(PRODUCTS)} .*START.*PUBLISHED")  # in this order
         self.assertFalse(Path(f"{self.path}.wal").exists())  # closed, not only killed
 
     def run_main(self, token, serve):
@@ -186,13 +189,13 @@ class ServerTests(unittest.TestCase):
         folder = self.path.with_name("new")
         with (
             patch.object(sys, "argv", ["server.py", "--db", f"{folder}/x", "--host", "localhost", "--port", "8001"]),
-            patch.dict(os.environ, {"WAREHOUSE_TOKEN": token}),
+            patch.dict(os.environ, {"WAREHOUSE_TOKEN": token, "WAREHOUSE_OPERATOR_TOKEN": ""}),
             patch.object(server, "Warehouse", return_value=self.warehouse),
             patch.object(server.logging, "basicConfig"),
             patch.object(server.uvicorn, "run", side_effect=serve) as served,
         ):
             server.main()
-        served.assert_called_once_with(ANY, host="localhost", port=8001, workers=1)
+        served.assert_called_once_with(ANY, host="localhost", port=8001, workers=1, limit_concurrency=64)
         self.assertTrue(folder.exists())  # a fresh checkout has no .demo either
         self.warehouse.active()  # left open: closing it under a refresh that a second Ctrl-C outran would hang
 

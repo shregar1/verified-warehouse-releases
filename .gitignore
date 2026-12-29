@@ -5,3 +5,6 @@ __pycache__/
 
 # Generated databases at custom demo paths
 *.duckdb*
+
+# Local authentication sidecars and journals
+*.auth.sqlite3*

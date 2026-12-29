@@ -21,3 +21,5 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: uv run --locked python -m unittest -v
+      - name: Replay warehouse API journeys
+        run: make simulation

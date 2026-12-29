@@ -3,25 +3,29 @@
 import argparse
 import logging
 import os
-import secrets
 import signal
 from decimal import Decimal
 from pathlib import Path
 from threading import Lock
+from time import monotonic
+from typing import Annotated
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from access import Access, Budget, NO_STORE, service_tokens
+from accounts import Accounts
 from products import PRODUCTS
 from warehouse import ContractError, PublicationError, StaleRelease, Warehouse
 
-LOOPBACK = ("127.0.0.1", "::1", "localhost")
+logger = logging.getLogger(__name__)
 
 
 class Refresh(BaseModel, extra="forbid"):  # a misspelled key would refresh nothing and answer 200
-    products: list[str] = []
+    products: list[Annotated[str, Field(max_length=64)]] = Field(default_factory=list, max_length=32)
 
 
 def _release(release):
@@ -33,33 +37,44 @@ def _rows(rows):
     return [[str(value) if isinstance(value, Decimal) else value for value in row] for row in rows]
 
 
-def create_app(warehouse, token=None):
+def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
+    tokens = service_tokens(token, operator_token)
+    accounts = Accounts(f"{warehouse.path}.auth.sqlite3")
     app = FastAPI(title="Verified warehouse")
+    app.add_middleware(Access, accounts=accounts, tokens=tokens, clock=clock)
     refreshing = Lock()
+    builds = Budget(10, clock)
 
-    @app.middleware("http")
-    async def authorize(request, call_next):
-        # Before routing, so a caller without the token is answered before its body is read or any page is served.
-        # Compared as the bytes the client sent: compare_digest rejects the non-ASCII text a header can carry.
-        supplied = request.headers.get("authorization", "").encode("latin-1")
-        allowed = not token or secrets.compare_digest(supplied, os.fsencode(f"Bearer {token}"))
-        if allowed or request.scope["path"] == "/health":
-            response = await call_next(request)
-        else:
-            response = JSONResponse({"detail": "A valid bearer token is required"}, 401, {"WWW-Authenticate": "Bearer"})
-        if not allowed:  # an open connection would let the caller go on sending, or hold up a stop
-            response.headers["Connection"] = "close"
-        return response
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        # Validation errors can contain the submitted password or entire request.
+        return JSONResponse({"detail": "Invalid request"}, 422)
+
+    @app.exception_handler(Exception)
+    async def internal_error(request, error):
+        return JSONResponse({"detail": "Internal server error"}, 500, headers=NO_STORE)
+
+    app.post("/auth/users", status_code=201)(accounts.create)
+    app.delete("/auth/users/{username}")(accounts.remove)
+    app.post("/auth/login")(accounts.login)
+    app.post("/auth/logout")(accounts.logout)
+
+    @app.get("/auth/me")
+    def me(request: Request):
+        identity = request.state.identity
+        return {"username": identity.username, "role": identity.role}
 
     def reader():
         try:
             return warehouse.reader()
         except PublicationError as error:
-            raise HTTPException(503, str(error)) from error
+            logger.warning("Release unavailable", exc_info=True)
+            raise HTTPException(503, "Release unavailable") from error
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "source": warehouse.source, "release": warehouse.active().id}
+        warehouse.active()
+        return {"status": "ok"}
 
     @app.get("/release")
     def release():
@@ -75,11 +90,11 @@ def create_app(warehouse, token=None):
     @app.get("/products/{name}")
     def product(name: str):
         if name not in PRODUCTS:
-            raise HTTPException(404, f"Unknown product: {name}")
+            raise HTTPException(404, "Unknown product")
         # One reader serves the whole response, so count and sample share a release.
         pinned = reader()
         if name not in pinned.release.artifacts:  # declared after this release was published
-            raise HTTPException(404, f"{name} is not in release {pinned.release.id}")
+            raise HTTPException(404, "Product unavailable")
         return {
             "product": name,
             "release": pinned.release.id,
@@ -92,22 +107,32 @@ def create_app(warehouse, token=None):
     def refresh(body: Refresh):
         unknown = sorted(set(body.products) - PRODUCTS.keys())
         if unknown:
-            raise HTTPException(422, f"Unknown products: {unknown}")
+            raise HTTPException(422, "Unknown products")
         # A second build would only lose the publication race, after doing all the work.
         if not refreshing.acquire(blocking=False):
             raise HTTPException(409, "Another refresh is running")
         try:
+            builds.take()
             # Before the build, so versions that earlier refreshes superseded or abandoned go first.
             warehouse.prune()
             candidate = warehouse.build(warehouse.active(), body.products)
             return _release(warehouse.publish(candidate))
         except StaleRelease as error:
-            raise HTTPException(409, str(error)) from error
+            logger.warning("Stale refresh", exc_info=True)
+            raise HTTPException(409, "Release changed, retry refresh") from error
         except (ContractError, PublicationError) as error:
-            raise HTTPException(500, str(error)) from error
+            logger.exception("Refresh failed")
+            raise HTTPException(500, "Refresh failed") from error
         finally:
             refreshing.release()
 
+    # Middleware enforces credentials before parsing, including on documentation routes.
+    schema = app.openapi()
+    schema["components"]["securitySchemes"] = {"Bearer": {"type": "http", "scheme": "bearer"}}
+    for path, operations in schema["paths"].items():
+        if path not in ("/health", "/auth/login"):
+            for operation in operations.values():
+                operation["security"] = [{"Bearer": []}]
     return app
 
 
@@ -118,12 +143,13 @@ def main():
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
-    token = os.environ.get("WAREHOUSE_TOKEN", "").strip()  # a secret file often ends in a newline no header can carry
-    if not token and args.host not in LOOPBACK:
-        parser.error("set WAREHOUSE_TOKEN before listening beyond this machine")
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s:     %(message)s")
-    if not token:
-        logging.warning("No WAREHOUSE_TOKEN: any caller that reaches this port can read and refresh.")
+    token = os.environ.get("WAREHOUSE_TOKEN")
+    operator = os.environ.get("WAREHOUSE_OPERATOR_TOKEN")
+    try:
+        service_tokens(token, operator)
+    except ValueError as error:
+        parser.error(str(error))
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
     args.db.parent.mkdir(parents=True, exist_ok=True)
     warehouse = Warehouse(args.db, args.scale)
@@ -131,14 +157,14 @@ def main():
         warehouse.prune()  # or a first build that dies on every start fills the disk
         logging.info("No release yet: building and publishing all products.")
         warehouse.publish(warehouse.build(warehouse.active(), ()))
-    app = create_app(warehouse, token)
+    app = create_app(warehouse, token, operator)
     # Until here SIGTERM ends the process at once, and the next start recovers. uvicorn handles both signals while it
     # serves, and a later one must not cut the exit short. There is no close(): a second Ctrl-C can return while a
     # refresh still runs, and closing under it hangs.
     for stop in (signal.SIGINT, signal.SIGTERM):
         signal.signal(stop, signal.SIG_IGN)
     # workers=1: the warehouse allows one process, whatever WEB_CONCURRENCY says.
-    uvicorn.run(app, host=args.host, port=args.port, workers=1)
+    uvicorn.run(app, host=args.host, port=args.port, workers=1, limit_concurrency=64)
 
 
 if __name__ == "__main__":
