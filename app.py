@@ -14,15 +14,14 @@ from constants.request_headers import header_parameters
 from controllers.api.v1 import CONTROLLERS
 from controllers.responses import failure
 from decorators.access import Role, RoutePolicy
+from dependencies.middleware import MiddlewareDependency
 from dependencies.repository import RepositoryBinding
+from dependencies.repository import RepositoryDependency
+from dependencies.services import accounts, credentials, security
 from exceptions.app import ApplicationError
-from factories.services import Services
-from middlewares.access import Access
-from middlewares.request.context import RequestContextMiddleware, bind_context
+from factories.services import ServiceFactory
+from middlewares.request.context import bind_context
 from middlewares.security import security_headers
-from repositories.security import SecurityStores
-from services.credentials import CredentialsPolicy
-from services.security import SecurityService
 from services.warehouse import Warehouse
 from utilities.hmac import DeviceHMAC
 
@@ -49,16 +48,15 @@ class Application(FastAPI):
         } or len(CONTROLLERS) != len(APIS):
             raise ValueError("Controller and API registries disagree")
 
-        credentials = CredentialsPolicy()
         if isinstance(warehouse, Warehouse):
             factory = warehouse.repository_factory
             products = warehouse.product_binding
         else:
             factory = None
             products = RepositoryBinding(Model.PRODUCT, factory)
-        stores = SecurityStores(repository_factory=factory)
+        stores = RepositoryDependency("security").resolve(factory, repository_factory=factory)
         try:
-            services = Services.build(
+            services = ServiceFactory.build(
                 warehouse, clock, policy.blocked_users, stores, factory, products
             )
         except BaseException:
@@ -82,17 +80,17 @@ class Application(FastAPI):
         )
         self.state.services = services
         self.add_middleware(
-            Access,
-            credentials=credentials,
-            security=SecurityService(stores),
-            accounts=services.accounts,
+            MiddlewareDependency("access").resolve(),
+            credentials=credentials.resolve(services),
+            security=security.resolve(services),
+            accounts=accounts.resolve(services),
             tokens=tokens,
             clock=clock,
             routes=routes,
             policy=policy,
         )
 
-        self.add_middleware(RequestContextMiddleware, signer=device_signer)
+        self.add_middleware(MiddlewareDependency("request_context").resolve(), signer=device_signer)
 
         self._register_error_handlers()
         for controller in CONTROLLERS:

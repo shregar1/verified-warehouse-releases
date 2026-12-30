@@ -9,7 +9,7 @@ from factories.repository import RepositoryFactory
 
 @dataclass(frozen=True)
 class RepositoryDependency(IDependency):
-    key: Model
+    key: Model | str
 
     @IDependency.step(__name__, "repository.resolve")
     def resolve(self, factory: RepositoryFactory | None = None, **kwargs):

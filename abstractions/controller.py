@@ -8,11 +8,12 @@ from fastapi import APIRouter, Depends
 
 from abstractions.abstraction import ILayer, reference_urn
 from controllers.responses import success
+from dependencies.dto import DTODependency
+from dependencies.exception import ExceptionDependency
 from dependencies.orchestrator import OrchestratorDependency
 from dtos.request.abstraction import IRequestDTO
 from dtos.response.envelope import Envelope
 from exceptions.app import ApplicationError
-from exceptions.http import ControllerError
 from utilities.privacy import sanitize
 
 
@@ -42,15 +43,15 @@ class ControllerLayer(ILayer):
     def register(cls, router: APIRouter) -> None:
         # FastAPI resolves constructor dependencies per request. A synchronous
         # endpoint keeps DuckDB and password hashing off the event loop.
-        def endpoint(*, _orchestrator, **kwargs):
+        def endpoint(*, _orchestrator, _response_dto, **kwargs):
             _controller = cls(_orchestrator)
             try:
                 data = sanitize(_controller.handle(**kwargs), cls.name)
                 return success(
-                    cls.name, data, _controller.request_urn, reference_urn.get()
+                    cls.name, data, _controller.request_urn, reference_urn.get(), _response_dto
                 )
             except ApplicationError as error:
-                raise ControllerError(error) from error
+                raise ExceptionDependency.resolve(error) from error
 
         signature = inspect.signature(cls.handle, eval_str=True)
         params = list(signature.parameters.values())[1:]
@@ -68,6 +69,13 @@ class ControllerLayer(ILayer):
                 "_orchestrator",
                 inspect.Parameter.KEYWORD_ONLY,
                 default=Depends(provider),
+            )
+        )
+        params.append(
+            inspect.Parameter(
+                "_response_dto",
+                inspect.Parameter.KEYWORD_ONLY,
+                default=Depends(DTODependency(cls.name)),
             )
         )
         endpoint.__signature__ = signature.replace(parameters=params)

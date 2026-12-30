@@ -118,7 +118,30 @@ Keep a module docstring first and any required `__future__` imports immediately 
 
 ## Injection, storage and DTOs
 
-- Resolve collaborators through dependencies and factories. Keep an explicit registry of allowed keys. Reject unknown keys. Ensure each persistent model has a repository and a model-factory binding. Pass the model to the repository through dependency resolution.
+### Required dependency and factory chain
+
+Each consumer declares the collaborator it needs. The dependency resolves it through the corresponding factory. Keep registration keys in application code, reject unknown keys and keep the complete wiring visible to tests. Never select an implementation from untrusted request data.
+
+| Consumer | Dependency | Factory | What the consumer receives |
+|---|---|---|---|
+| Repository | [ModelDependency](../dependencies/model.py) | [ModelFactory](../factories/model.py) | The model class for its domain key |
+| Service | [RepositoryDependency](../dependencies/repository.py) | [RepositoryFactory](../factories/repository.py) | A repository with its model supplied, or a binding that resolves it on first use |
+| Orchestrator | [ServiceDependency](../dependencies/services.py) | [ServiceFactory](../factories/services.py) | One or more services in constructor order |
+| Controller | [OrchestratorDependency](../dependencies/orchestrator.py) | [OrchestratorFactory](../factories/orchestrator.py) | A fresh orchestrator for the declared operation |
+| Application | [MiddlewareDependency](../dependencies/middleware.py) | [MiddlewareFactory](../factories/middleware.py) | A registered middleware class that Starlette instantiates with the next ASGI app |
+| Controller and error handler | [ExceptionDependency](../dependencies/exception.py) | [ExceptionFactory](../factories/exception.py) | A fresh HTTP exception translated from an application error |
+| Response builder | [DTODependency](../dependencies/dto.py) | [DTOFactory](../factories/dto.py) | The declared response envelope class for the operation, or the error envelope |
+
+- Give each persistent domain model a dedicated repository and matching registry keys. Declare the model with `Depends(ModelDependency(...))` on the repository constructor. Register database connections, pinned readers and security stores separately as storage resources. Do not manufacture domain models for them.
+- Inject a repository binding into a long-lived service when its repository depends on the caller. Resolve it within the active request. Standalone tools may reuse a local instance. Never carry a request-scoped repository into a different request.
+- Declare an orchestrator and its service dependencies together in `OrchestratorFactory.registry`. For example, a use case needing both release and account operations would declare `(ExampleOrchestrator, releases, accounts)` and accept those two services in that order. FastAPI must be able to override either dependency independently. Keep shared locks, quotas and admission budgets on the application services.
+- Inject middleware services at assembly through the same service dependencies. Keep request context outside access checks so authentication, failures and cleanup share the correct URN. Middleware must reach persistence through a service.
+- Raise application exceptions below the controller. Use the exception provider for HTTP translation, preserving safe status codes and retry headers. Never cache an exception instance.
+- Inject response DTO classes from the enabled API declarations. Build fresh envelopes for each call. Keep request body types explicit on the handler so FastAPI validates them and preserves the OpenAPI schema. Construct internal value DTOs directly where no runtime selection is needed.
+- Test provider overrides, unknown keys, service order, request isolation and error mapping when changing wiring. Verify a successful request and a rejected request, including their correlation fields.
+
+### Scope and storage
+
 - Share configuration, connection pools and safe application resources through lifespan hooks. Scope caller-specific state to one request. Resolve caller-dependent model and repository bindings in the request scope. Never store caller identity on a shared instance.
 - Keep DTOs specific to their boundary. Validate request data before orchestration and map service results into public response types. Use explicit conversions when a boundary changes ownership or meaning. Do not expose password hashes, bearer credentials, signing material or internal record data in responses.
 - Keep persistent identity separate from request correlation. Use UUID URNs for record identity, preserve creation timestamps, update modification timestamps, and support deletion and metadata according to the schema. Apply migrations to existing data and test both new and upgraded stores.
@@ -300,15 +323,18 @@ decorators/timer.py  # Implement TimerDecorator
 </details>
 
 <details>
-<summary>dependencies (6)</summary>
+<summary>dependencies (9)</summary>
 
 ```text
 dependencies/__init__.py  # Export IDependency
 dependencies/abstraction.py  # Define IDependency from DependencyLayer
+dependencies/dto.py  # Resolve DTODependency
+dependencies/exception.py  # Resolve ExceptionDependency
+dependencies/middleware.py  # Resolve MiddlewareDependency
 dependencies/model.py  # Resolve ModelDependency
 dependencies/orchestrator.py  # Resolve OrchestratorDependency
 dependencies/repository.py  # Resolve RepositoryDependency, RepositoryBinding
-dependencies/services.py  # Provide accounts, releases
+dependencies/services.py  # Resolve ServiceDependency
 
 ```
 
@@ -384,15 +410,18 @@ exceptions/warehouse.py  # Provide warehouse definitions
 </details>
 
 <details>
-<summary>factories (6)</summary>
+<summary>factories (9)</summary>
 
 ```text
 factories/__init__.py  # Export IFactory
 factories/abstraction.py  # Define IFactory from FactoryLayer
+factories/dto.py  # Construct DTOFactory
+factories/exception.py  # Construct ExceptionFactory
+factories/middleware.py  # Construct MiddlewareFactory
 factories/model.py  # Construct ModelFactory
 factories/orchestrator.py  # Construct OrchestratorFactory
 factories/repository.py  # Construct RepositoryFactory
-factories/services.py  # Construct Services
+factories/services.py  # Construct ServiceFactory
 
 ```
 
@@ -446,7 +475,7 @@ models/release.py  # Model Release, Candidate
 </details>
 
 <details>
-<summary>openspec (124)</summary>
+<summary>openspec (129)</summary>
 
 ```text
 openspec/changes/archive/.gitkeep  # Keep the directory in version control
@@ -485,6 +514,11 @@ openspec/changes/archive/2026-12-30-common-record-fields/proposal.md  # Scope an
 openspec/changes/archive/2026-12-30-common-record-fields/specs/release-api/spec.md  # Requirements and testable scenarios
 openspec/changes/archive/2026-12-30-common-record-fields/specs/warehouse-access/spec.md  # Requirements and testable scenarios
 openspec/changes/archive/2026-12-30-common-record-fields/tasks.md  # Implementation checklist
+openspec/changes/archive/2026-12-30-complete-alpha-injection/.openspec.yaml  # Change metadata
+openspec/changes/archive/2026-12-30-complete-alpha-injection/design.md  # Implementation decisions
+openspec/changes/archive/2026-12-30-complete-alpha-injection/proposal.md  # Scope and motivation
+openspec/changes/archive/2026-12-30-complete-alpha-injection/specs/warehouse-operations/spec.md  # Requirements and testable scenarios
+openspec/changes/archive/2026-12-30-complete-alpha-injection/tasks.md  # Implementation checklist
 openspec/changes/archive/2026-12-30-durable-mutation-replay/.openspec.yaml  # Change metadata
 openspec/changes/archive/2026-12-30-durable-mutation-replay/design.md  # Implementation decisions
 openspec/changes/archive/2026-12-30-durable-mutation-replay/proposal.md  # Scope and motivation
@@ -656,7 +690,7 @@ services/warehouse.py  # Implement Warehouse
 </details>
 
 <details>
-<summary>tests (138)</summary>
+<summary>tests (139)</summary>
 
 ```text
 tests/__init__.py  # Export ITest
@@ -698,6 +732,7 @@ tests/decorators/abstraction.py  # Define IDecoratorTest from ITest
 tests/decorators/test_route_policy.py  # Test route policy
 tests/dependencies/__init__.py  # Export IDependencyTest
 tests/dependencies/abstraction.py  # Define IDependencyTest from ITest
+tests/dependencies/test_injection.py  # Test injection
 tests/dependencies/test_repository_dependencies.py  # Test repository dependencies
 tests/dtos/__init__.py  # Export IDTOTest
 tests/dtos/abstraction.py  # Define IDTOTest from ITest

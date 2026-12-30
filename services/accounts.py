@@ -1,4 +1,5 @@
 """Local accounts and revocable bearer sessions."""
+
 import hashlib
 import logging
 import secrets
@@ -17,7 +18,6 @@ from dtos.service.accounts import (
     Register,
 )
 from exceptions import app
-from repositories.accounts import AccountRepository
 from services.abstraction import IService
 from utilities.tracing import stage
 
@@ -31,15 +31,24 @@ def digest(token):
 
 class Accounts(IService):
     def __init__(
-        self, path, blocked_users=frozenset(), stores=None, *, repository=None, repository_factory=None
+        self,
+        path,
+        blocked_users=frozenset(),
+        stores=None,
+        *,
+        repository=None,
+        repository_factory=None,
+        repository_binding=None,
     ):
         self.stores = stores
         self.blocked_users = blocked_users
         self.path = path
         self._repository = repository
         if repository is None:
-            AccountRepository.prepare(path)
-            self._binding = RepositoryBinding(Model.IDENTITY, repository_factory, path=path, initialize=False)
+            self._binding = repository_binding or RepositoryBinding(
+                Model.IDENTITY, repository_factory, path=path, initialize=False
+            )
+            self._binding.standalone.prepare(path)
         self.hash_slots = BoundedSemaphore(2)
 
     @property
@@ -61,7 +70,13 @@ class Accounts(IService):
             raise app.HashBusy(retry_after=1)
         try:
             return hashlib.scrypt(
-                password.get_secret_value().encode(), salt=salt, n=32768, r=8, p=3, maxmem=64 << 20, dklen=32
+                password.get_secret_value().encode(),
+                salt=salt,
+                n=32768,
+                r=8,
+                p=3,
+                maxmem=64 << 20,
+                dklen=32,
             )
         finally:
             self.hash_slots.release()

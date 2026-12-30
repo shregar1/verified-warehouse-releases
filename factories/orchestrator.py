@@ -36,6 +36,8 @@ class OrchestratorFactory(IFactory):
 
     @classmethod
     @IFactory.step(__name__, "orchestrator.get_instance")
-    def get_instance(cls, key, service):
-        orchestrator, _ = cls.registry[key]
-        return orchestrator(service)
+    def get_instance(cls, key, *services):
+        orchestrator, *dependencies = cls.registry[key]
+        if len(services) != len(dependencies):
+            raise ValueError(f"Incorrect service count for {key}")
+        return orchestrator(*services)

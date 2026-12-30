@@ -8,7 +8,6 @@ from ipaddress import ip_address, ip_network
 from time import monotonic
 
 from constants.model import Model
-from dependencies.repository import RepositoryBinding
 from exceptions import app
 from repositories.abstraction import IRepository
 from repositories.record import RecordRepository
@@ -39,6 +38,8 @@ class SecurityStores(IRepository):
 
     @IRepository.step(__name__, "security.configure")
     def __init__(self, *, records: RecordRepository | None = None, repository_factory=None):
+        from dependencies.repository import RepositoryBinding
+
         self._records = records
         self._binding = RepositoryBinding(Model.RECORD, repository_factory)
         self.audit_dsn = setting("AUDIT_DSN")

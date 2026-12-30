@@ -35,12 +35,17 @@ the ten existing routes without starting a server.
 | `constants/warehouse/`, `utilities/` | Define products, plan dependencies, bound traffic, trace requests and finalize transactions |
 | `scripts/`, `tests/` | Run local tools, operations, simulations and regression tests |
 
-Each controller receives a fresh orchestrator through FastAPI. The orchestrator
-uses an application-scoped service, so concurrent requests share admission locks
-and budgets. For example, the refresh orchestrator enters admission, prunes
+Each controller receives a fresh orchestrator through FastAPI. Each orchestrator
+declares one or more service dependencies. The application shares services so
+concurrent requests use the same admission locks and budgets. For example, the refresh orchestrator enters admission, prunes
 unreachable artifacts, builds a candidate and publishes the release. The
 controller converts application exceptions into HTTP errors and wraps results
 in the existing response envelope.
+
+See the [dependency and factory chain](docs/rules.md#required-dependency-and-factory-chain)
+for model, repository, service, orchestrator, middleware, exception and DTO wiring.
+Response DTO types come from the API declarations. Request bodies keep their
+explicit validation schemas.
 
 Middleware binds a per-request dependency cache that follows FastAPI thread
 hops and warehouse workers. Standalone callers reuse local bindings.

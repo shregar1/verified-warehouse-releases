@@ -1,6 +1,5 @@
 import logging
 
-from migrations.records import BUSINESS
 from repositories.warehouse.abstraction import IWarehouseRepository
 from utilities.tracing import stage
 
@@ -17,6 +16,8 @@ class Reader(IWarehouseRepository):
         return self._read(product, "SELECT count(*) FROM {}")[0][0]
 
     def sample(self, product):
+        from migrations.records import BUSINESS
+
         return self._read(product, f"SELECT {BUSINESS} FROM {{}} ORDER BY ALL LIMIT 3")
 
     @stage(logger, "read")

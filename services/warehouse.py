@@ -13,10 +13,8 @@ from uuid import uuid4
 from weakref import WeakKeyDictionary
 
 from constants.model import Model
-from dependencies.repository import RepositoryBinding
+from dependencies.repository import RepositoryBinding, RepositoryDependency
 from exceptions.warehouse import PublicationError, StaleRelease
-from repositories.warehouse.database import WarehouseDatabase
-from repositories.warehouse.reader import Reader
 from services.abstraction import IService
 from services.verification import has_current_evidence, verify
 from utilities.tracing import stage
@@ -44,7 +42,7 @@ class Warehouse(IService):
         self.scale = scale
         self.pins = WeakKeyDictionary()  # live reader -> the artifacts prune must keep
         # Held until close(): DuckDB's file lock keeps every other process out of the database.
-        self.storage = WarehouseDatabase(self.path)
+        self.storage = RepositoryDependency("database").resolve(self.repository_factory, path=self.path)
         try:
             self.source = self._initialize()
         except BaseException:
@@ -102,7 +100,9 @@ class Warehouse(IService):
             release = self.active()
             if release.id is None:
                 raise PublicationError("No verified release is available")
-            reader = Reader(self.storage, release)
+            reader = RepositoryDependency("reader").resolve(
+                self.repository_factory, warehouse=self.storage, release=release
+            )
             self.pins[reader] = release.artifacts
         return reader
 

@@ -5,10 +5,9 @@ from http import HTTPStatus
 from fastapi.responses import JSONResponse
 
 from constants.request_headers import correlation_headers
-from dtos.response.envelope import Envelope
-from dtos.response.payloads import PAYLOADS
+from dependencies.dto import DTODependency
+from dependencies.exception import ExceptionDependency
 from exceptions.app import ApplicationError
-from exceptions.http import ControllerError
 
 MESSAGES = {
     "health": "Service is healthy",
@@ -24,8 +23,10 @@ MESSAGES = {
 }
 
 
-def success(operation, data, urn, reference):
-    return Envelope[PAYLOADS[operation]](
+def success(operation, data, urn, reference, response_dto=None):
+    if response_dto is None:
+        response_dto = DTODependency(operation)()
+    return response_dto(
         transaction_urn=urn,
         reference_urn=reference,
         status="SUCCESS",
@@ -37,7 +38,7 @@ def success(operation, data, urn, reference):
 
 def failure(scope, error, headers=None):
     if isinstance(error, ApplicationError):
-        error = ControllerError(error)
+        error = ExceptionDependency.resolve(error)
     state = scope["state"]
     urn = state["request_id"]
     reference = state["reference_urn"]
@@ -48,7 +49,8 @@ def failure(scope, error, headers=None):
         {413: "REQUEST_TOO_LARGE", 422: "UNPROCESSABLE_ENTITY"}.get(status, HTTPStatus(status).name),
     )
     message = error.detail if isinstance(error.detail, str) else HTTPStatus(status).phrase
-    body = Envelope[dict](
+    error_dto = DTODependency(None)()
+    body = error_dto(
         transaction_urn=urn,
         reference_urn=reference,
         status="FAILED",

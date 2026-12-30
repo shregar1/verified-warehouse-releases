@@ -3,7 +3,6 @@ import logging
 import os
 from contextlib import contextmanager
 
-from migrations.warehouse import initialize
 from repositories.warehouse.abstraction import IWarehouseRepository
 
 logger = logging.getLogger("warehouse")
@@ -51,6 +50,8 @@ class WarehouseDatabase(IWarehouseRepository):
             yield connection
 
     def initialize(self, scale):
+        from migrations.warehouse import initialize
+
         with self.write() as connection:
             return initialize(connection, scale)
 
