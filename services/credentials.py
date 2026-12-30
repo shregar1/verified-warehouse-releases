@@ -1,4 +1,5 @@
 """Pinned JWT verification and Lattice-compatible encrypted JSON requests."""
+
 import base64
 import json
 import os
@@ -6,6 +7,7 @@ import re
 from pathlib import Path
 from time import time
 
+from dependencies.exception import ExceptionDependency
 from exceptions import app
 from services.abstraction import IService
 from services.accounts import SESSION_SECONDS, digest
@@ -98,7 +100,9 @@ class CredentialsPolicy(IService):
             if len(keys) != 1:
                 raise ValueError
             peer = serialization.load_der_public_key(decode(keys[0]))
-            if not isinstance(peer, ec.EllipticCurvePublicKey) or not isinstance(peer.curve, ec.SECP256R1):
+            if not isinstance(peer, ec.EllipticCurvePublicKey) or not isinstance(
+                peer.curve, ec.SECP256R1
+            ):
                 raise ValueError
             iv = decode(body["iv"])
             if len(iv) != 12:
@@ -110,4 +114,4 @@ class CredentialsPolicy(IService):
                 raise ValueError
             return plaintext
         except (InvalidTag, UnsupportedAlgorithm, KeyError, TypeError, ValueError, RecursionError):
-            raise app.InvalidEnvelope() from None
+            raise ExceptionDependency.create(app.InvalidEnvelope) from None

@@ -1,4 +1,5 @@
 """Single-process origin controls. Never trust client-supplied forwarding headers."""
+
 import asyncio
 import logging
 import secrets
@@ -9,15 +10,18 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 
 from abstractions.abstraction import actor, request_fields, request_id
-from abstractions.dependency import dependency_scope
 from controllers.responses import failure
 from decorators.access import Role
+from dependencies.dto import DTODependency
+from dependencies.exception import ExceptionDependency
+from dependencies.utility import UtilityDependency
 from dtos.middleware.request_context import PostRequestContext
 from exceptions.app import ApplicationError
 from middlewares.abstraction import IMiddleware
 from middlewares.security import security_headers, validate_transport
-from utilities.budget import Budget, PrincipalBudget
-from utilities.tracing import stage
+
+stage = UtilityDependency("stage").get()
+
 
 logger = logging.getLogger("access")
 
@@ -26,6 +30,8 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 class Access(IMiddleware):
+    post_request_context_dto = DTODependency(PostRequestContext)
+
     def __init__(self, app, accounts, tokens, clock, routes, policy, credentials, security):
         self.credentials = credentials
         self.security = security
@@ -34,19 +40,20 @@ class Access(IMiddleware):
         self.app = app
         self.accounts = accounts
         self.reader, self.operator = tokens
-        self.public = Budget(120, clock)
-        self.login = Budget(10, clock)
-        self.requests = PrincipalBudget(clock)
-        self.lookups = Budget(360, clock)
-        self.invalid = Budget(60, clock)
+        budget = UtilityDependency("budget").get()
+        self.public = budget(120, clock)
+        self.login = budget(10, clock)
+        self.requests = UtilityDependency("principal_budget")(clock)
+        self.lookups = budget(360, clock)
+        self.invalid = budget(60, clock)
 
     async def authorize(self, scope, headers):
         peer = (scope.get("client") or ("",))[0]
         if not self.policy.permits(peer):
-            raise HTTPException(403, "Access denied")
+            raise ExceptionDependency.create(HTTPException, 403, "Access denied")
         # Alpha has no authenticated agent gateway. Never downgrade an agent to a bearer client.
         if any(key in headers for key in ("x-agent", "x-agent-key", "x-mcp-key")):
-            raise HTTPException(403, "Agent access is disabled")
+            raise ExceptionDependency.create(HTTPException, 403, "Agent access is disabled")
         role = self.routes.required(scope["method"], scope["path"])
         if self.security.limits_enabled:
             if role is Role.PUBLIC:
@@ -79,23 +86,39 @@ class Access(IMiddleware):
                 identity = await run_in_threadpool(self.accounts.identify, token)
             elif self.credentials.public_key and len(token) <= 8192 and token.count(b".") == 2:
                 self.lookups.take()
-                identity = await run_in_threadpool(self.accounts.identify_external, self.credentials, token)
+                identity = await run_in_threadpool(
+                    self.accounts.identify_external, self.credentials, token
+                )
         if not identity:
             self.invalid.take()
-            raise HTTPException(
-                401, "A valid bearer token is required", headers={"WWW-Authenticate": "Bearer"}
+            raise ExceptionDependency.create(
+                HTTPException,
+                401,
+                "A valid bearer token is required",
+                headers={"WWW-Authenticate": "Bearer"},
             )
         self.requests.take(peer, identity.username)
         if identity.username in self.policy.blocked_users:
-            raise HTTPException(403, "Access denied")
+            raise ExceptionDependency.create(HTTPException, 403, "Access denied")
         state = scope["state"]
-        post = PostRequestContext.authenticated(
-            state["pre_context"], user_id=identity.user_id, user_urn=identity.user_urn,
-            user_type_id=identity.user_type_id, user_type_code=identity.role, tenant_urn=identity.user_urn,
+        post = self.post_request_context_dto.authenticated(
+            state["pre_context"],
+            user_id=identity.user_id,
+            user_urn=identity.user_urn,
+            user_type_id=identity.user_type_id,
+            user_type_code=identity.role,
+            tenant_urn=identity.user_urn,
         )
-        state.update(identity=identity, post_context=post, request_context=post,
-                     user_id=post.user_id, user_urn=post.user_urn, user_type_id=post.user_type_id,
-                     user_type_code=post.user_type_code, tenant_urn=post.tenant_urn)
+        state.update(
+            identity=identity,
+            post_context=post,
+            request_context=post,
+            user_id=post.user_id,
+            user_urn=post.user_urn,
+            user_type_id=post.user_type_id,
+            user_type_code=post.user_type_code,
+            tenant_urn=post.tenant_urn,
+        )
         request_fields.set({**request_fields.get(), "request_context": post})
         actor.set(identity)
         if self.security.limits_enabled:
@@ -106,7 +129,7 @@ class Access(IMiddleware):
             if self.security.limits_enabled:
                 await run_in_threadpool(self.security.charge, "user:" + identity.username, 100)
         if role is Role.OPERATOR and identity.role != "operator":
-            raise HTTPException(403, "Operator access required")
+            raise ExceptionDependency.create(HTTPException, 403, "Operator access required")
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "websocket":
@@ -114,8 +137,7 @@ class Access(IMiddleware):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
-        with dependency_scope(scope):
-            await self._request(scope, receive, send)
+        await self._request(scope, receive, send)
 
     async def _request(self, scope, receive, send):
         rid = request_id.get()
@@ -189,7 +211,9 @@ class Access(IMiddleware):
             with self.step(__name__, "request.transport"):
                 validate_transport(scope, headers, MAX_BODY)
             if self.security.audit_enabled:
-                await run_in_threadpool(self.security.audit, self.request_urn, "starting", scope["method"], "-")
+                await run_in_threadpool(
+                    self.security.audit, self.request_urn, "starting", scope["method"], "-"
+                )
                 scope["state"]["audit_started"] = True
             with stage(logger, "authorize"):
                 await self.authorize(scope, headers)
@@ -207,10 +231,14 @@ class Access(IMiddleware):
                 async with asyncio.timeout_at(deadline):
                     message = await receive()
             except TimeoutError:
-                raise HTTPException(408, "Request timed out", headers={"Connection": "close"}) from None
+                raise ExceptionDependency.create(
+                    HTTPException, 408, "Request timed out", headers={"Connection": "close"}
+                ) from None
             remaining -= len(message.get("body", b""))
             if remaining < 0:
-                raise HTTPException(413, "Request too large", headers={"Connection": "close"})
+                raise ExceptionDependency.create(
+                    HTTPException, 413, "Request too large", headers={"Connection": "close"}
+                )
             return message
 
         source = bounded_receive

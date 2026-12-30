@@ -2,8 +2,12 @@ import json
 import logging
 
 from constants.warehouse.product import PRODUCTS
+from dependencies.exception import ExceptionDependency
+from dependencies.utility import UtilityDependency
 from exceptions.warehouse import ContractError
-from utilities.tracing import stage
+
+stage = UtilityDependency("stage").get()
+
 
 logger = logging.getLogger("warehouse")
 
@@ -14,11 +18,11 @@ def verify(repository, connection, name, artifact):
     product = repository.products[name]
     actual, expected = repository.schemas(connection, product, artifact)
     if actual != expected:
-        raise ContractError(f"{name}: schema mismatch")
+        raise ExceptionDependency.create(ContractError, f"{name}: schema mismatch")
     if repository.invalid_grain(connection, product, artifact):
-        raise ContractError(f"{name}: duplicate or null grain")
+        raise ExceptionDependency.create(ContractError, f"{name}: duplicate or null grain")
     if repository.differs_from_reference(connection):
-        raise ContractError(f"{name}: raw-source reconciliation failed")
+        raise ExceptionDependency.create(ContractError, f"{name}: raw-source reconciliation failed")
     rows = repository.row_count(connection, artifact)
     return {"rows": rows, "schema": True, "grain": True, "reconciled": True}
 

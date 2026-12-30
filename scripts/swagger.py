@@ -1,4 +1,5 @@
 """Short-lived, paired Swagger UI for the local Alpha operator."""
+
 import http.client
 import json
 import logging
@@ -17,9 +18,10 @@ from starlette.datastructures import MutableHeaders
 
 from configurations.transport import local_tls
 from constants.request_headers import FIELDS, parse_headers
+from dependencies.exception import ExceptionDependency
+from dependencies.utility import UtilityDependency
 from middlewares.access import MAX_BODY
 from middlewares.security import security_headers, validate_transport
-from utilities.hmac import DeviceHMAC
 
 ROOT = Path.home() / "Library/Application Support/Alpha"
 ASSETS = ROOT / "swagger/node_modules/swagger-ui-dist"
@@ -89,18 +91,39 @@ if (sessionStorage.getItem('alpha-session')) start(sessionStorage.getItem('alpha
 
 def forward(method, path, body, auth, context_headers):
     context = local_tls()
-    connection = (http.client.HTTPSConnection("127.0.0.1", 8000, timeout=120, context=context)
-                  if context else http.client.HTTPConnection("127.0.0.1", 8000, timeout=120))
+    connection = (
+        http.client.HTTPSConnection("127.0.0.1", 8000, timeout=120, context=context)
+        if context
+        else http.client.HTTPConnection("127.0.0.1", 8000, timeout=120)
+    )
     with closing(connection) as conn:
-        conn.request(method, path, body, {"Authorization": auth, "Content-Type": "application/json", **context_headers})
+        conn.request(
+            method,
+            path,
+            body,
+            {"Authorization": auth, "Content-Type": "application/json", **context_headers},
+        )
         with conn.getresponse() as res:
-            headers = {k: v for k, v in res.getheaders()
-                       if k.lower() in {"content-type", "idempotency-replayed", "x-request-id", "x-transaction-urn", "x-transaction-id", "x-reference-urn", "x-reference-id", "retry-after"}}
+            headers = {
+                k: v
+                for k, v in res.getheaders()
+                if k.lower()
+                in {
+                    "content-type",
+                    "idempotency-replayed",
+                    "x-request-id",
+                    "x-transaction-urn",
+                    "x-transaction-id",
+                    "x-reference-urn",
+                    "x-reference-id",
+                    "retry-after",
+                }
+            }
             return Response(res.read(), res.status, headers=headers)
 
 
 def create_ui(operator, host, code, clock=monotonic, *, fingerprint=None):
-    device = fingerprint or DeviceHMAC.from_env().issue()
+    device = fingerprint or UtilityDependency("device_hmac").get().from_env().issue()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     session = secrets.token_urlsafe(32)
     started = clock()
@@ -118,8 +141,10 @@ def create_ui(operator, host, code, clock=monotonic, *, fingerprint=None):
             return Response(status_code=exc.status_code, headers=security_headers(request.scope))
         result = await call_next(request)
         result.headers.update(security_headers(request.scope))
-        result.headers["Content-Security-Policy"] = ("default-src 'self'; connect-src 'self'; "
-            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+        result.headers["Content-Security-Policy"] = (
+            "default-src 'self'; connect-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+        )
         return result
 
     @app.get("/docs")
@@ -139,39 +164,52 @@ def create_ui(operator, host, code, clock=monotonic, *, fingerprint=None):
     async def pair(request: Request):
         nonlocal attempts, paired
         attempts += 1
-        if paired or attempts > 5 or clock() - started >= 300 or not secrets.compare_digest(
-                request.headers.get("x-alpha-code", "").encode(), code.encode()):
-            raise HTTPException(403)
+        if (
+            paired
+            or attempts > 5
+            or clock() - started >= 300
+            or not secrets.compare_digest(
+                request.headers.get("x-alpha-code", "").encode(), code.encode()
+            )
+        ):
+            raise ExceptionDependency.create(HTTPException, 403)
         paired = True
         return Response(session, media_type="text/plain")
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "DELETE"])
     async def proxy(path: str, request: Request):
-        if not paired or clock() - started >= 3600 or not secrets.compare_digest(
-                request.headers.get("x-alpha-session", "").encode(), session.encode()):
-            raise HTTPException(401)
+        if (
+            not paired
+            or clock() - started >= 3600
+            or not secrets.compare_digest(
+                request.headers.get("x-alpha-session", "").encode(), session.encode()
+            )
+        ):
+            raise ExceptionDependency.create(HTTPException, 401)
         incoming = MutableHeaders(raw=list(request.headers.raw))
         incoming.setdefault("X-Device-Fingerprint", device)
         _, error = parse_headers(incoming)
         if error:
-            raise HTTPException(400, error)
+            raise ExceptionDependency.create(HTTPException, 400, error)
         context_headers = {name: incoming[name] for name, _, _ in FIELDS if name in incoming}
         body = bytearray()
         async for chunk in request.stream():
             if len(body) + len(chunk) > MAX_BODY:
-                raise HTTPException(413)
+                raise ExceptionDependency.create(HTTPException, 413)
             body.extend(chunk)
         auth = request.headers.get("authorization", "Bearer " + operator)
         status = 502
         try:
             raw = request.scope["raw_path"].decode("ascii")
-            response = await run_in_threadpool(forward, request.method, raw, bytes(body), auth, context_headers)
+            response = await run_in_threadpool(
+                forward, request.method, raw, bytes(body), auth, context_headers
+            )
             status = response.status_code
             logger.info("urn=%s", response.headers.get("x-transaction-urn", "-"))
             return response
         except (OSError, http.client.HTTPException) as error:
             logger.error("Local API unavailable error=%s", type(error).__name__)
-            raise HTTPException(502, "Local API unavailable") from error
+            raise ExceptionDependency.create(HTTPException, 502, "Local API unavailable") from error
         finally:
             logger.info("Swagger method=%s status=%d", request.method, status)
 
@@ -187,7 +225,15 @@ if __name__ == "__main__":
         sock.bind(("127.0.0.1", 0))
         host = "127.0.0.1:%d" % sock.getsockname()[1]
         code = secrets.token_hex(8)
-        server = uvicorn.Server(uvicorn.Config(create_ui(operator, host, code, fingerprint=(ROOT / "swagger-device").read_text().strip()), access_log=False, proxy_headers=False))
+        server = uvicorn.Server(
+            uvicorn.Config(
+                create_ui(
+                    operator, host, code, fingerprint=(ROOT / "swagger-device").read_text().strip()
+                ),
+                access_log=False,
+                proxy_headers=False,
+            )
+        )
         print(f"http://{host}/docs  One-time code (5 min): {code}", flush=True)
         timer = threading.Timer(3600, lambda: setattr(server, "should_exit", True))
         timer.start()

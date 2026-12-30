@@ -14,16 +14,16 @@ from constants.request_headers import header_parameters
 from controllers.api.v1 import CONTROLLERS
 from controllers.responses import failure
 from decorators.access import Role, RoutePolicy
-from dependencies.middleware import MiddlewareDependency
+from dependencies.exception import ExceptionDependency
 from dependencies.repository import RepositoryBinding
 from dependencies.repository import RepositoryDependency
-from dependencies.services import accounts, credentials, security
+from dependencies.utility import UtilityDependency
 from exceptions.app import ApplicationError
+from factories.middleware import MiddlewareFactory
 from factories.services import ServiceFactory
 from middlewares.request.context import bind_context
 from middlewares.security import security_headers
 from services.warehouse import Warehouse
-from utilities.hmac import DeviceHMAC
 
 
 class Application(FastAPI):
@@ -41,7 +41,7 @@ class Application(FastAPI):
     ):
         tokens = service_tokens(token, operator_token)
         policy = policy or SecurityPolicy.from_env()
-        device_signer = DeviceHMAC.from_env(production=policy.production)
+        device_signer = UtilityDependency("device_hmac").get().from_env(production=policy.production)
         routes = RoutePolicy(CONTROLLERS)
         if {c.definition.operation_id: c.definition for c in CONTROLLERS} != {
             a.operation_id: a for a in APIS
@@ -58,6 +58,14 @@ class Application(FastAPI):
         try:
             services = ServiceFactory.build(
                 warehouse, clock, policy.blocked_users, stores, factory, products
+            )
+            middleware = MiddlewareFactory.build_stack(
+                services=services,
+                signer=device_signer,
+                tokens=tokens,
+                clock=clock,
+                routes=routes,
+                policy=policy,
             )
         except BaseException:
             stores.close()
@@ -76,22 +84,10 @@ class Application(FastAPI):
         super().__init__(
             title="Verified warehouse",
             lifespan=lifespan,
+            middleware=middleware,
             openapi_url=None if policy.production else "/openapi.json",
         )
         self.state.services = services
-        self.add_middleware(
-            MiddlewareDependency("access").resolve(),
-            credentials=credentials.resolve(services),
-            security=security.resolve(services),
-            accounts=accounts.resolve(services),
-            tokens=tokens,
-            clock=clock,
-            routes=routes,
-            policy=policy,
-        )
-
-        self.add_middleware(MiddlewareDependency("request_context").resolve(), signer=device_signer)
-
         self._register_error_handlers()
         for controller in CONTROLLERS:
             controller.register(self.router)
@@ -101,7 +97,9 @@ class Application(FastAPI):
         @self.exception_handler(RequestValidationError)
         async def invalid_request(request, error):
             # Validation errors can contain the submitted password or entire request.
-            return failure(request.scope, HTTPException(422, "Invalid request"))
+            return failure(
+                request.scope, ExceptionDependency.create(HTTPException, 422, "Invalid request")
+            )
 
         @self.exception_handler(HTTPException)
         @self.exception_handler(ApplicationError)
@@ -114,16 +112,14 @@ class Application(FastAPI):
             with bind_context(request.scope["state"]):
                 return failure(
                     request.scope,
-                    HTTPException(500, "Internal server error"),
+                    ExceptionDependency.create(HTTPException, 500, "Internal server error"),
                     security_headers(request.scope),
                 )
 
     def _configure_openapi(self, routes):
         # Middleware enforces credentials before parsing, including on documentation routes.
         schema = self.openapi()
-        schema["components"]["securitySchemes"] = {
-            "Bearer": {"type": "http", "scheme": "bearer"}
-        }
+        schema["components"]["securitySchemes"] = {"Bearer": {"type": "http", "scheme": "bearer"}}
         for path, operations in schema["paths"].items():
             for method, operation in operations.items():
                 operation.setdefault("parameters", []).extend(header_parameters())

@@ -1,10 +1,12 @@
 import logging
 
+from dependencies.utility import UtilityDependency
 from repositories.warehouse.abstraction import IWarehouseRepository
-from utilities.tracing import stage
+
+stage = UtilityDependency("stage").get()
+
 
 logger = logging.getLogger("warehouse")
-
 
 
 class Reader(IWarehouseRepository):

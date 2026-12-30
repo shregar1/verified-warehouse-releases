@@ -13,12 +13,15 @@ from uuid import uuid4
 from weakref import WeakKeyDictionary
 
 from constants.model import Model
+from dependencies.exception import ExceptionDependency
 from dependencies.repository import RepositoryBinding, RepositoryDependency
+from dependencies.utility import UtilityDependency
 from exceptions.warehouse import PublicationError, StaleRelease
 from services.abstraction import IService
 from services.verification import has_current_evidence, verify
-from utilities.tracing import stage
-from utilities.warehouse.plan import dependency_levels
+
+stage = UtilityDependency("stage").get()
+
 
 logger = logging.getLogger("warehouse")
 
@@ -27,10 +30,10 @@ class Warehouse(IService):
     def __init__(self, path, scale, *, repository_factory=None):
         if not isfinite(scale) or scale <= 0:
             raise ValueError("TPC-H scale must be finite and positive")
-        self.path = os.fspath(
-            path
-        )  # str() would turn a missing setting into a database named "None"
-        if not self.path:  # DuckDB would keep everything in memory, and every release would be gone at exit
+        self.path = os.fspath(path)  # str() would turn a missing setting into a database named "None"
+        if (
+            not self.path
+        ):  # DuckDB would keep everything in memory, and every release would be gone at exit
             raise ValueError("A database path is required")
         self.repository_factory = repository_factory
         self.product_binding = RepositoryBinding(Model.PRODUCT, self.repository_factory)
@@ -99,7 +102,7 @@ class Warehouse(IService):
         with self.publish_lock:
             release = self.active()
             if release.id is None:
-                raise PublicationError("No verified release is available")
+                raise ExceptionDependency.create(PublicationError, "No verified release is available")
             reader = RepositoryDependency("reader").resolve(
                 self.repository_factory, warehouse=self.storage, release=release
             )
@@ -108,12 +111,11 @@ class Warehouse(IService):
 
     @stage(logger, "build")
     def build(self, base, refresh, *, log=logger.info):
+        dependency_levels = UtilityDependency("dependency_levels").get()
         levels = list(dependency_levels(self.products))
         refresh = set(refresh)
         if refresh - self.products.keys():
-            raise ValueError(
-                f"Unknown products: {sorted(refresh - self.products.keys())}"
-            )
+            raise ValueError(f"Unknown products: {sorted(refresh - self.products.keys())}")
         manifest = {name: base.artifacts.get(name) for name in self.products}
         with self.connection() as connection:
             evidence = self._artifact_catalog(connection, manifest)
@@ -126,11 +128,7 @@ class Warehouse(IService):
                     needs_rebuild = not self._has_current_evidence(
                         name, evidence.get(manifest.get(name))
                     )
-                    if (
-                        needs_rebuild
-                        or name in refresh
-                        or rebuilt.intersection(product.dependencies)
-                    ):
+                    if needs_rebuild or name in refresh or rebuilt.intersection(product.dependencies):
                         inputs = {dep: manifest[dep] for dep in product.dependencies}
                         pending[name] = pool.submit(
                             copy_context().run, self._build_product, name, inputs, log
@@ -184,24 +182,25 @@ class Warehouse(IService):
         with self.publish_lock, self.storage.write() as connection:
             current = self.releases.current_id(connection)
             if current != candidate.base_id:
-                raise StaleRelease(
-                    f"base {candidate.base_id} was superseded by {current}"
+                raise ExceptionDependency.create(
+                    StaleRelease, f"base {candidate.base_id} was superseded by {current}"
                 )
             if manifest.keys() != self.products.keys():
-                raise PublicationError(
-                    "Release must contain exactly the declared products"
+                raise ExceptionDependency.create(
+                    PublicationError, "Release must contain exactly the declared products"
                 )
             evidence = self._artifact_catalog(connection, manifest)
             for name, product in self.products.items():
                 inputs = {dep: manifest[dep] for dep in product.dependencies}
                 row = evidence.get(manifest[name])
                 if not self._has_current_evidence(name, row):
-                    raise PublicationError(
-                        f"{name}: matching verification evidence or artifact is missing"
+                    raise ExceptionDependency.create(
+                        PublicationError,
+                        f"{name}: matching verification evidence or artifact is missing",
                     )
                 if row[3] is None or json.loads(row[3]) != inputs:
-                    raise PublicationError(
-                        f"{name}: artifact inputs differ from release manifest"
+                    raise ExceptionDependency.create(
+                        PublicationError, f"{name}: artifact inputs differ from release manifest"
                     )
             release = self.releases.publish(connection, release_id, manifest)
             if replay:

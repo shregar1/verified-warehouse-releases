@@ -11,6 +11,7 @@ _MODULES = {
     "OrchestratorFactory": "orchestrator",
     "RepositoryFactory": "repository",
     "ServiceFactory": "services",
+    "UtilityFactory": "utility",
 }
 __all__ = ["IFactory", *_MODULES]
 

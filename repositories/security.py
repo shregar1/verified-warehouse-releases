@@ -1,4 +1,5 @@
 """Optional distributed controls. Keep all external I/O off the ASGI loop."""
+
 import logging
 import os
 from contextlib import contextmanager
@@ -8,6 +9,7 @@ from ipaddress import ip_address, ip_network
 from time import monotonic
 
 from constants.model import Model
+from dependencies.exception import ExceptionDependency
 from exceptions import app
 from repositories.abstraction import IRepository
 from repositories.record import RecordRepository
@@ -23,7 +25,7 @@ def available():
         raise
     except Exception as exc:
         log.error("security backend unavailable error=%s", type(exc).__name__)
-        raise app.SecurityUnavailable() from None
+        raise ExceptionDependency.create(app.SecurityUnavailable) from None
 
 
 def setting(name):
@@ -95,7 +97,7 @@ class SecurityStores(IRepository):
                 record.created_at.isoformat(),
             )
             if count > limit:
-                raise app.RateLimited(retry_after=max(ttl, 1))
+                raise ExceptionDependency.create(app.RateLimited, retry_after=max(ttl, 1))
 
     @IRepository.step(__name__, "security.blocklist")
     def check(self, **subjects):
@@ -111,8 +113,10 @@ class SecurityStores(IRepository):
                     raise ValueError("Blocklist exceeds supported size")
                 subject = subjects[doc["type"]]
                 value = doc["value"]
-                if subject == value or (doc["type"] == "ip" and ip_address(subject) in ip_network(value)):
-                    raise app.AccessDenied()
+                if subject == value or (
+                    doc["type"] == "ip" and ip_address(subject) in ip_network(value)
+                ):
+                    raise ExceptionDependency.create(app.AccessDenied)
 
     @IRepository.step(__name__, "security.audit")
     def audit(self, rid, phase, method, route, identity=None, status=None, started=None):
@@ -120,7 +124,9 @@ class SecurityStores(IRepository):
 
         with (
             available(),
-            psycopg.connect(self.audit_dsn, connect_timeout=2, options="-c statement_timeout=2000") as db,
+            psycopg.connect(
+                self.audit_dsn, connect_timeout=2, options="-c statement_timeout=2000"
+            ) as db,
         ):
             db.execute(
                 """

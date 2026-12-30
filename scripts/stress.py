@@ -1,4 +1,5 @@
 """Concurrent warehouse requests with a deterministic failure before publication."""
+
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -8,6 +9,7 @@ from threading import Event
 from unittest.mock import patch
 
 from app import Application
+from dependencies.exception import ExceptionDependency
 from exceptions.warehouse import ContractError
 from scripts.abstraction import IScript
 from scripts.client import ReferenceClient as TestClient
@@ -16,7 +18,9 @@ from services.warehouse import Warehouse
 
 
 def operator_client(warehouse):
-    return TestClient(Application(warehouse, "reader", "operator"), headers={"Authorization": "Bearer operator"})
+    return TestClient(
+        Application(warehouse, "reader", "operator"), headers={"Authorization": "Bearer operator"}
+    )
 
 
 class RecoveryStress(unittest.TestCase, IScript):
@@ -50,7 +54,7 @@ class RecoveryStress(unittest.TestCase, IScript):
             build(*args, **kwargs)
             ready.set()
             self.assertTrue(finish.wait(60), "competing requests stalled")
-            raise ContractError("injected after build")
+            raise ExceptionDependency.create(ContractError, "injected after build")
 
         def challenge(index):
             if index % 3 == 0:

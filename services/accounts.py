@@ -7,7 +7,10 @@ from threading import BoundedSemaphore
 from time import time
 
 from constants.model import Model
+from dependencies.dto import DTODependency
+from dependencies.exception import ExceptionDependency
 from dependencies.repository import RepositoryBinding
+from dependencies.utility import UtilityDependency
 from dtos.repository.accounts import InsertSession, InsertUser
 from dtos.service.accounts import (
     AccountProfile,
@@ -19,7 +22,9 @@ from dtos.service.accounts import (
 )
 from exceptions import app
 from services.abstraction import IService
-from utilities.tracing import stage
+
+stage = UtilityDependency("stage").get()
+
 
 logger = logging.getLogger(__name__)
 SESSION_SECONDS = 8 * 3600
@@ -30,6 +35,11 @@ def digest(token):
 
 
 class Accounts(IService):
+    account_profile_dto = DTODependency(AccountProfile)
+    insert_session_dto = DTODependency(InsertSession)
+    insert_user_dto = DTODependency(InsertUser)
+    issued_token_dto = DTODependency(IssuedToken)
+
     def __init__(
         self,
         path,
@@ -67,7 +77,7 @@ class Accounts(IService):
     @stage(logger, "accounts.verifier")
     def verifier(self, password, salt):
         if not self.hash_slots.acquire(blocking=False):
-            raise app.HashBusy(retry_after=1)
+            raise ExceptionDependency.create(app.HashBusy, retry_after=1)
         try:
             return hashlib.scrypt(
                 password.get_secret_value().encode(),
@@ -93,10 +103,12 @@ class Accounts(IService):
     def create(self, user: Register) -> AccountProfile:
         salt = secrets.token_bytes(16)
         verifier = self.verifier(user.password, salt)
-        record = InsertUser(username=user.username, role=user.role, salt=salt, verifier=verifier)
+        record = self.insert_user_dto(
+            username=user.username, role=user.role, salt=salt, verifier=verifier
+        )
         if not self.repository.create(record):
-            raise app.DuplicateUsername()
-        return AccountProfile(username=user.username, role=user.role)
+            raise ExceptionDependency.create(app.DuplicateUsername)
+        return self.account_profile_dto(username=user.username, role=user.role)
 
     @stage(logger, "accounts.login")
     def login(self, credentials: Authenticate) -> IssuedToken:
@@ -110,35 +122,35 @@ class Accounts(IService):
             or row is None
             or credentials.username in self.blocked_users
         ):
-            raise app.InvalidCredentials()
+            raise ExceptionDependency.create(app.InvalidCredentials)
         if self.stores and self.stores.mongo is not None:
             self.stores.check(user=credentials.username)
         token = secrets.token_urlsafe(32)
         now = int(time())
-        session = InsertSession(
+        session = self.insert_session_dto(
             digest=digest(token.encode()),
             issued_at=now,
             expires_at=now + SESSION_SECONDS,
             user_id=row.user_id,
         )
         if not self.repository.issue(session):
-            raise app.InvalidCredentials()
-        return IssuedToken(token=token, lifetime=SESSION_SECONDS)
+            raise ExceptionDependency.create(app.InvalidCredentials)
+        return self.issued_token_dto(token=token, lifetime=SESSION_SECONDS)
 
     @stage(logger, "accounts.remove")
     def remove(self, command: DeleteAccount) -> str:
         username = command.target
         if username == command.actor:
-            raise app.SelfRemoval()
+            raise ExceptionDependency.create(app.SelfRemoval)
         if not self.repository.remove(username):
-            raise app.UserNotFound()
+            raise ExceptionDependency.create(app.UserNotFound)
         return username
 
     @stage(logger, "accounts.logout")
     def logout(self, identity: EndSession) -> None:
         key = identity.digest
         if key is None:
-            raise app.SessionRequired()
+            raise ExceptionDependency.create(app.SessionRequired)
         if identity.external_expiry is not None:
             self.repository.block_token(key, identity.external_expiry, time())
         else:

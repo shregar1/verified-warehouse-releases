@@ -20,9 +20,9 @@ from uuid import uuid4
 
 from configurations.auth import service_tokens
 from configurations.transport import local_tls
+from dependencies.utility import UtilityDependency
 from repositories.warehouse.recovery import AUTH, DB, copy_accounts, verify
-from utilities.hmac import DeviceHMAC, KEY_ENV
-from utilities.operational_logs import private_log
+from utilities.hmac import KEY_ENV
 
 LOCAL = build_opener(ProxyHandler({}))
 
@@ -69,7 +69,9 @@ def probe(reader, operator, *, fingerprint):
         request = Request(f"{scheme}://127.0.0.1:8000" + path, headers=headers)
         with opener.open(request, timeout=5) as response:
             body = json.load(response)
-            if body.get("status") != "SUCCESS" or body["transactionUrn"] != response.headers.get("X-Transaction-URN"):
+            if body.get("status") != "SUCCESS" or body["transactionUrn"] != response.headers.get(
+                "X-Transaction-URN"
+            ):
                 raise ValueError("Invalid API response")
             return body["data"]
 
@@ -106,7 +108,7 @@ def supervise(root):
     production = os.getenv("WAREHOUSE_ENV") == "production"
     if not production:
         os.environ.setdefault(KEY_ENV, secrets.token_hex(32))
-    signer = DeviceHMAC.from_env(production=production)
+    signer = UtilityDependency("device_hmac").get().from_env(production=production)
     probe_device = signer.issue()
     if not production:
         # Share a credential with the paired local proxy, never the signing key.
@@ -151,8 +153,14 @@ def supervise(root):
                     release = None
                     failures += 1
                     logging.warning("Readiness probe failed (%d)", failures)
-                status = {"checked": now.isoformat(), "pid": child.pid, "ready": bool(release),
-                          "release": release, "backup_ok": not retry, "free_bytes": shutil.disk_usage(root).free}
+                status = {
+                    "checked": now.isoformat(),
+                    "pid": child.pid,
+                    "ready": bool(release),
+                    "release": release,
+                    "backup_ok": not retry,
+                    "free_bytes": shutil.disk_usage(root).free,
+                }
                 temp = root / "status.tmp"
                 temp.write_text(json.dumps(status) + "\n")
                 temp.replace(root / "status.json")
@@ -176,7 +184,7 @@ if __name__ == "__main__":
     root = Path.cwd().parent
     logging.basicConfig(
         level=logging.INFO,
-        handlers=[private_log(root / "logs/supervisor.log")],
+        handlers=[UtilityDependency("private_log")(root / "logs/supervisor.log")],
         format="%(asctime)s %(levelname)s %(message)s",
     )
     with (root / "supervisor.lock").open("a") as lock:

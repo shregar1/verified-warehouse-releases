@@ -16,19 +16,33 @@ actor = ContextVar("actor", default=None)
 _parent = ContextVar("parent_step", default="-")
 _bridge = None
 
-LOG_FIELDS = ("urn", "reference_urn", "idempotency_key", "device_fingerprint", "user_urn", "user_type_code", "tenant_urn")
+LOG_FIELDS = (
+    "urn",
+    "reference_urn",
+    "idempotency_key",
+    "device_fingerprint",
+    "user_urn",
+    "user_type_code",
+    "tenant_urn",
+)
 
 
 def log_fields():
     """Only expose URNs, the verified role and masked client values to log sinks."""
-    from utilities.log_identity import log_identity
+    from dependencies.utility import identity_masker
+
+    log_identity = identity_masker()
     fields = request_fields.get()
     context = fields.get("request_context")
     return {
         "urn": request_id.get(),
         "reference_urn": reference_urn.get() or "-",
-        "idempotency_key": (context.idempotency_key or "-") if context else log_identity("idempotency_key", fields.get("idempotency_key")),
-        "device_fingerprint": context.device_fingerprint if context else log_identity("device_fingerprint", fields.get("device_fingerprint")),
+        "idempotency_key": (context.idempotency_key or "-")
+        if context
+        else log_identity("idempotency_key", fields.get("idempotency_key")),
+        "device_fingerprint": context.device_fingerprint
+        if context
+        else log_identity("device_fingerprint", fields.get("device_fingerprint")),
         "user_urn": getattr(context, "user_urn", None) or "-",
         "user_type_code": getattr(context, "user_type_code", None) or "-",
         "tenant_urn": getattr(context, "tenant_urn", None) or "-",
@@ -55,7 +69,11 @@ def configure_layer_logging():
     except ValueError:
         pass
     _bridge = logger.add(
-        forward, filter=lambda r: "channel" in r["extra"], diagnose=False, backtrace=False, format="{message}"
+        forward,
+        filter=lambda r: "channel" in r["extra"],
+        diagnose=False,
+        backtrace=False,
+        format="{message}",
     )
 
 
@@ -105,7 +123,9 @@ class ILayer(ABC):
                     level, message, extra={**log_fields(), "parent_step": parent}
                 )
             else:
-                logger.bind(**log_fields(), parent=parent, channel=channel).log(logging.getLevelName(level), message)
+                logger.bind(**log_fields(), parent=parent, channel=channel).log(
+                    logging.getLevelName(level), message
+                )
 
         try:
             emit(logging.INFO, f"stage={operation} event=starting parent={parent}{detail}")

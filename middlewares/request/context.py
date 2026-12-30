@@ -1,4 +1,5 @@
 """Bind validated correlation values before authentication or body parsing."""
+
 import logging
 from contextlib import contextmanager
 from uuid import uuid4
@@ -12,8 +13,11 @@ from abstractions.abstraction import (
     request_fields,
     request_id,
 )
+from abstractions.dependency import dependency_scope
 from constants.request_headers import correlation_headers, verified_headers
 from controllers.responses import failure
+from dependencies.dto import DTODependency
+from dependencies.exception import ExceptionDependency
 from dtos.middleware.request_context import PreRequestContext
 from middlewares.request.abstraction import IRequestMiddleware
 from middlewares.security import security_headers
@@ -40,6 +44,8 @@ def bind_context(state):
 
 
 class RequestContextMiddleware(IRequestMiddleware):
+    pre_request_context_dto = DTODependency(PreRequestContext)
+
     def __init__(self, app, *, signer: DeviceHMAC):
         self.app = app
         self.signer = signer
@@ -56,10 +62,6 @@ class RequestContextMiddleware(IRequestMiddleware):
             request_id=urn, urn=urn, transaction_id=urn, transaction_urn=urn, reference_urn=ref, **fields
         )
 
-        if not error:
-            pre = PreRequestContext.from_verified(urn, ref, fields["device_fingerprint"], fields["idempotency_key"])
-            state.update(pre_context=pre, request_context=pre)
-
         async def respond(message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
@@ -67,10 +69,15 @@ class RequestContextMiddleware(IRequestMiddleware):
                 headers.update(correlation_headers(urn, ref))
             await send(message)
 
-        with bind_context(state):
+        with bind_context(state), dependency_scope(scope):
             if error:
                 logger.warning("Rejected request: %s", error)
-                error = HTTPException(400, error)
+                error = ExceptionDependency.create(HTTPException, 400, error)
                 headers = {**security_headers(scope), "Connection": "close"}
                 return await failure(scope, error, headers)(scope, receive, respond)
+            pre = self.pre_request_context_dto.from_verified(
+                urn, ref, fields["device_fingerprint"], fields["idempotency_key"]
+            )
+            state.update(pre_context=pre, request_context=pre)
+            request_fields.set({**request_fields.get(), "request_context": pre})
             await self.app(scope, receive, respond)

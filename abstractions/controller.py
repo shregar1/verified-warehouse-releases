@@ -11,10 +11,9 @@ from controllers.responses import success
 from dependencies.dto import DTODependency
 from dependencies.exception import ExceptionDependency
 from dependencies.orchestrator import OrchestratorDependency
+from dependencies.utility import UtilityDependency
 from dtos.request.abstraction import IRequestDTO
-from dtos.response.envelope import Envelope
 from exceptions.app import ApplicationError
-from utilities.privacy import sanitize
 
 
 class ControllerLayer(ILayer):
@@ -46,6 +45,7 @@ class ControllerLayer(ILayer):
         def endpoint(*, _orchestrator, _response_dto, **kwargs):
             _controller = cls(_orchestrator)
             try:
+                sanitize = UtilityDependency("sanitize").get()
                 data = sanitize(_controller.handle(**kwargs), cls.name)
                 return success(
                     cls.name, data, _controller.request_urn, reference_urn.get(), _response_dto
@@ -79,6 +79,7 @@ class ControllerLayer(ILayer):
             )
         )
         endpoint.__signature__ = signature.replace(parameters=params)
+        error_model = DTODependency(None)()
         router.add_api_route(
             cls.path,
             endpoint,
@@ -88,7 +89,7 @@ class ControllerLayer(ILayer):
             response_model=cls.definition.response_model,
             dependencies=cls.dependencies,
             responses={
-                code: {"model": Envelope[dict]}
+                code: {"model": error_model}
                 for code in (400, 401, 403, 404, 408, 409, 413, 422, 429, 500, 503)
             },
         )

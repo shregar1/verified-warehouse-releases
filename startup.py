@@ -3,12 +3,12 @@ import os
 from pathlib import Path
 
 from abstractions.abstraction import ILayer, configure_layer_logging
-from utilities.operational_logs import private_log
-from utilities.tracing import RequestFilter
+from dependencies.utility import UtilityDependency
 
 
 def configure_logging():
     configure_layer_logging()
+
     # Uvicorn would otherwise log a second traceback containing arbitrary exception text.
     def redact_exception(record):
         if record.exc_info:
@@ -18,8 +18,8 @@ def configure_logging():
 
     logging.getLogger("uvicorn.error").addFilter(redact_exception)
     target = os.getenv("WAREHOUSE_SERVICE_LOG")
-    handler = private_log(Path(target)) if target else logging.StreamHandler()
-    handler.addFilter(RequestFilter())
+    handler = UtilityDependency("private_log")(Path(target)) if target else logging.StreamHandler()
+    handler.addFilter(UtilityDependency("request_filter")())
     logging.basicConfig(
         level=logging.INFO,
         handlers=[handler],

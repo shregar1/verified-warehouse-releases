@@ -43,7 +43,7 @@ controller converts application exceptions into HTTP errors and wraps results
 in the existing response envelope.
 
 See the [dependency and factory chain](docs/rules.md#required-dependency-and-factory-chain)
-for model, repository, service, orchestrator, middleware, exception and DTO wiring.
+for model, repository, service, orchestrator, middleware, exception, DTO and utility wiring.
 Response DTO types come from the API declarations. Request bodies keep their
 explicit validation schemas.
 

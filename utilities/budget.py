@@ -2,6 +2,7 @@ import math
 from collections import deque
 from threading import Lock
 
+from dependencies.exception import ExceptionDependency
 from exceptions import app
 from utilities.abstraction import IUtility
 
@@ -22,7 +23,7 @@ class Budget(IUtility):
                 self.times.popleft()
             if len(self.times) >= self.limit:
                 delay = max(1, math.ceil(60 - (now - self.times[0])))
-                raise app.RateLimited(retry_after=delay)
+                raise ExceptionDependency.create(app.RateLimited, retry_after=delay)
             self.times.append(now)
 
 
@@ -52,5 +53,5 @@ class PrincipalBudget(IUtility):
                 deadlines.append(users[0] + 60)
             if deadlines:
                 delay = max(1, math.ceil(max(deadlines) - now))
-                raise app.RateLimited(retry_after=delay)
+                raise ExceptionDependency.create(app.RateLimited, retry_after=delay)
             self.events.append((now, peer, username))

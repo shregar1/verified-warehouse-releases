@@ -1,4 +1,5 @@
 """SQLite operations. Credential verification runs outside a write transaction."""
+
 import os
 import sqlite3
 from contextlib import closing, contextmanager
@@ -6,6 +7,7 @@ from contextlib import closing, contextmanager
 from fastapi import Depends, params
 
 from constants.model import Model
+from dependencies.dto import DTODependency
 from dependencies.model import ModelDependency
 from dtos.repository.accounts import (
     InsertSession,
@@ -19,6 +21,9 @@ from repositories.abstraction import IRepository
 
 
 class AccountRepository(IRepository):
+    password_record_dto = DTODependency(PasswordRecord)
+    session_identity_dto = DTODependency(SessionIdentity)
+
     def __init__(
         self, path, *, model: type[Identity] = Depends(ModelDependency(Model.IDENTITY)), initialize=True
     ):
@@ -72,7 +77,7 @@ class AccountRepository(IRepository):
                 (key, now),
             ).fetchone()
 
-        return SessionIdentity(*row) if row else None
+        return self.session_identity_dto(*row) if row else None
 
     @IRepository.step(__name__, "repository.accounts.create")
     def create(self, user: InsertUser):
@@ -96,7 +101,7 @@ class AccountRepository(IRepository):
                 (username,),
             ).fetchone()
 
-        return PasswordRecord(user_id=row[0], salt=row[1], verifier=row[2]) if row else None
+        return self.password_record_dto(user_id=row[0], salt=row[1], verifier=row[2]) if row else None
 
     @IRepository.step(__name__, "repository.accounts.issue")
     def issue(self, session: InsertSession):
@@ -125,7 +130,9 @@ class AccountRepository(IRepository):
     @IRepository.step(__name__, "repository.revoked")
     def revoked(self, key, now):
         with self.connection() as db:
-            return db.execute("SELECT 1 FROM revoked WHERE digest=? AND expires>?", (key, now)).fetchone()
+            return db.execute(
+                "SELECT 1 FROM revoked WHERE digest=? AND expires>?", (key, now)
+            ).fetchone()
 
     @IRepository.step(__name__, "repository.block_token")
     def block_token(self, key, expires, now):

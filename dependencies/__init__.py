@@ -12,6 +12,7 @@ _MODULES = {
     "RepositoryBinding": "repository",
     "RepositoryDependency": "repository",
     "ServiceDependency": "services",
+    "UtilityDependency": "utility",
 }
 __all__ = ["IDependency", *_MODULES]
 

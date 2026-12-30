@@ -1,10 +1,12 @@
 """DuckDB statements. The warehouse service holds the publication lock across repository transactions."""
+
 import json
 from types import MappingProxyType
 
 from fastapi import Depends
 
 from constants.model import Model
+from dependencies.dto import DTODependency
 from dependencies.model import ModelDependency
 from dtos.repository.releases import ReplayKey, StoredReplay
 from models.release import Candidate, Release
@@ -46,18 +48,25 @@ class CandidateRepository(IWarehouseRepository):
 
 
 class ReleaseRepository(IWarehouseRepository):
+    stored_replay_dto = DTODependency(StoredReplay)
+
     def __init__(self, *, model: type[Release] = Depends(ModelDependency(Model.RELEASE))):
         self.model = model
 
     @IWarehouseRepository.step(__name__, "warehouse.refresh_replay")
     def replay(self, connection, scope_hash):
-        row = connection.execute("""
+        row = connection.execute(
+            """
             SELECT request_hash, release_id, artifacts FROM refresh_replay
             WHERE scope_hash = ? AND NOT is_deleted
             AND created_at > timezone('UTC', now()) - INTERVAL '24 hours'
-        """, [scope_hash]).fetchone()
+        """,
+            [scope_hash],
+        ).fetchone()
         if row:
-            return StoredReplay(row[0], self.model(row[1], MappingProxyType(json.loads(row[2]))))
+            return self.stored_replay_dto(
+                row[0], self.model(row[1], MappingProxyType(json.loads(row[2])))
+            )
 
     @IWarehouseRepository.step(__name__, "warehouse.save_refresh")
     def save_refresh(self, connection, replay: ReplayKey, release):
@@ -65,10 +74,13 @@ class ReleaseRepository(IWarehouseRepository):
             DELETE FROM refresh_replay
             WHERE created_at <= timezone('UTC', now()) - INTERVAL '24 hours' OR is_deleted
         """)
-        connection.execute("""
+        connection.execute(
+            """
             INSERT INTO refresh_replay (scope_hash, request_hash, release_id, artifacts)
             VALUES (?, ?, ?, ?)
-        """, [replay.scope_hash, replay.request_hash, release.id, json.dumps(dict(release.artifacts))])
+        """,
+            [replay.scope_hash, replay.request_hash, release.id, json.dumps(dict(release.artifacts))],
+        )
 
     @IWarehouseRepository.step(__name__, "warehouse.active")
     def active(self, connection):
