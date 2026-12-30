@@ -1,0 +1,17 @@
+from unittest import TestCase
+from unittest.mock import Mock
+
+from abstractions.dependency import RequestDependencies
+
+
+class RequestDependenciesTests(TestCase):
+    def test_same_binding_is_cached_only_within_one_request(self):
+        dependency = Mock()
+        dependency.resolve.side_effect = lambda *a, **k: object()
+        first = RequestDependencies({})
+        repo = first.resolve(dependency, None, {"path": "a"})
+        self.assertIs(first.resolve(dependency, None, {"path": "a"}), repo)
+        self.assertIsNot(first.resolve(dependency, None, {"path": "b"}), repo)
+        self.assertIsNot(
+            RequestDependencies({}).resolve(dependency, None, {"path": "a"}), repo
+        )

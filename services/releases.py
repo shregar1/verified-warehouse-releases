@@ -8,7 +8,8 @@ from threading import Lock
 from abstractions.abstraction import ILayer, actor
 from constants.model import Model
 from dependencies.repository import RepositoryBinding
-from dtos.request.refresh import Refresh
+from dtos.repository.releases import ReplayKey
+from dtos.service.releases import ProductQuery, RefreshClaim, RefreshCommand
 from exceptions import app
 from exceptions.warehouse import ContractError, PublicationError, StaleRelease
 from utilities.budget import Budget
@@ -57,7 +58,8 @@ class ReleaseService(ILayer):
         return self.product_repository.products
 
     @stage(logger, "product")
-    def product_reader(self, name: str):
+    def product_reader(self, query: ProductQuery):
+        name = query.name
         if name not in self.product_repository.products:
             raise app.UnknownProduct()
         # One reader serves the whole response, so count and sample share a release.
@@ -85,9 +87,9 @@ class ReleaseService(ILayer):
         return self.warehouse.publish(candidate)
 
     @contextmanager
-    def claim(self, body: Refresh):
+    def claim(self, body: RefreshCommand):
         if not self.idempotency_key:
-            yield None, None
+            yield RefreshClaim()
             return
         identity = actor.get()
         if identity is None:
@@ -105,17 +107,19 @@ class ReleaseService(ILayer):
         try:
             with warehouse.connection() as connection:
                 stored = warehouse.releases.replay(connection, key)
-            if stored and stored[0] != payload:
+            if stored and stored.request_hash != payload:
                 raise app.ReplayMismatch()
             if stored:
-                logger.info("Replaying refresh release=%s", stored[1].id)
-            yield (key, payload), stored[1] if stored else None
+                logger.info("Replaying refresh release=%s", stored.release.id)
+            yield RefreshClaim(
+                ReplayKey(scope_hash=key, request_hash=payload), stored.release if stored else None
+            )
         finally:
             with warehouse.claim_lock:
                 warehouse.refresh_claims.remove(key)
 
     @contextmanager
-    def admit(self, body: Refresh):
+    def admit(self, body: RefreshCommand):
         with self.step(logger.name, "refresh"):
             unknown = sorted(set(body.products) - self.product_repository.products.keys())
             if unknown:

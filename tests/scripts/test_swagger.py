@@ -11,7 +11,9 @@ class SwaggerTests(unittest.TestCase):
     def test_pairing_and_expiry(self):
         host = "127.0.0.1:9911"
         now = [0]
-        app = create_ui("private", host, "once", lambda: now[0])
+        from utilities.hmac import DeviceHMAC
+        device = DeviceHMAC.from_env().issue()
+        app = create_ui("private", host, "once", lambda: now[0], fingerprint=device)
         with TestClient(app, base_url="http://" + host) as client, patch("scripts.swagger.forward") as send:
             self.assertEqual(client.get("/openapi.json").status_code, 401)
             self.assertNotIn("private", client.get("/docs").text)
@@ -25,7 +27,7 @@ class SwaggerTests(unittest.TestCase):
             send.return_value = Response("{}", headers={"x-request-id": "id"})
             response = client.post("/refresh", headers=headers, content=b'{"products":["monthly_commercial_summary"]}')
             self.assertEqual(response.headers["x-request-id"], "id")
-            send.assert_called_once_with("POST", "/refresh", b'{"products":["monthly_commercial_summary"]}', "Bearer private", {"X-Reference-ID": "swagger-test"})
+            send.assert_called_once_with("POST", "/refresh", b'{"products":["monthly_commercial_summary"]}', "Bearer private", {"X-Reference-ID": "swagger-test", "X-Device-Fingerprint": device})
             send.side_effect = OSError("private")
             failure = client.get("/release", headers=headers)
             self.assertEqual(failure.status_code, 502)

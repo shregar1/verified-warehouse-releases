@@ -13,11 +13,13 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 
 from configurations.transport import local_tls
 from constants.request_headers import FIELDS, parse_headers
 from middlewares.access import MAX_BODY
 from middlewares.security import security_headers, validate_transport
+from utilities.hmac import DeviceHMAC
 
 ROOT = Path.home() / "Library/Application Support/Alpha"
 ASSETS = ROOT / "swagger/node_modules/swagger-ui-dist"
@@ -45,7 +47,7 @@ async function start(key) {
     for (const operations of Object.values(spec.paths)) {
       for (const operation of Object.values(operations)) {
         if (operation.parameters) operation.parameters = operation.parameters.filter(
-          p => p.in !== 'header' || p.name.toLowerCase() !== 'x-reference-id');
+          p => p.in !== 'header' || !['x-reference-id','x-device-fingerprint'].includes(p.name.toLowerCase()));
       }
     }
     spec.paths['/refresh'].post.requestBody.content['application/json'].example =
@@ -97,7 +99,8 @@ def forward(method, path, body, auth, context_headers):
             return Response(res.read(), res.status, headers=headers)
 
 
-def create_ui(operator, host, code, clock=monotonic):
+def create_ui(operator, host, code, clock=monotonic, *, fingerprint=None):
+    device = fingerprint or DeviceHMAC.from_env().issue()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     session = secrets.token_urlsafe(32)
     started = clock()
@@ -147,10 +150,12 @@ def create_ui(operator, host, code, clock=monotonic):
         if not paired or clock() - started >= 3600 or not secrets.compare_digest(
                 request.headers.get("x-alpha-session", "").encode(), session.encode()):
             raise HTTPException(401)
-        _, error = parse_headers(request.headers)
+        incoming = MutableHeaders(raw=list(request.headers.raw))
+        incoming.setdefault("X-Device-Fingerprint", device)
+        _, error = parse_headers(incoming)
         if error:
             raise HTTPException(400, error)
-        context_headers = {name: request.headers[name] for name, _, _ in FIELDS if name in request.headers}
+        context_headers = {name: incoming[name] for name, _, _ in FIELDS if name in incoming}
         body = bytearray()
         async for chunk in request.stream():
             if len(body) + len(chunk) > MAX_BODY:
@@ -182,7 +187,7 @@ if __name__ == "__main__":
         sock.bind(("127.0.0.1", 0))
         host = "127.0.0.1:%d" % sock.getsockname()[1]
         code = secrets.token_hex(8)
-        server = uvicorn.Server(uvicorn.Config(create_ui(operator, host, code), access_log=False, proxy_headers=False))
+        server = uvicorn.Server(uvicorn.Config(create_ui(operator, host, code, fingerprint=(ROOT / "swagger-device").read_text().strip()), access_log=False, proxy_headers=False))
         print(f"http://{host}/docs  One-time code (5 min): {code}", flush=True)
         timer = threading.Timer(3600, lambda: setattr(server, "should_exit", True))
         timer.start()

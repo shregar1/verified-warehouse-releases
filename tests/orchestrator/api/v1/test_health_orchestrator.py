@@ -1,0 +1,15 @@
+from unittest import TestCase
+from unittest.mock import Mock
+
+from dtos.response.payloads import Health
+from orchestrator.api.v1.releases import HealthOrchestrator
+
+
+class HealthOrchestratorTests(TestCase):
+    def test_checks_service_before_reporting_ok(self):
+        service = Mock()
+        self.assertEqual(HealthOrchestrator(service).execute(), Health(status="ok"))
+        service.health.assert_called_once_with()
+        service.health.side_effect = RuntimeError
+        with self.assertRaises(RuntimeError):
+            HealthOrchestrator(service).execute()

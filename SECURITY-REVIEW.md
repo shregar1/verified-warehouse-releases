@@ -40,7 +40,7 @@ offline backups and server logs to trusted operators. See the
 ## Verification
 
 ```sh
-uv run --locked python -m unittest -v tests.test_access tests.test_server tests.test_extended_security
+uv run --locked python -m unittest -v tests.middlewares.test_access tests.controllers.api.v1.test_server tests.services.test_extended_security
 make adversarial
 ```
 
@@ -50,8 +50,8 @@ for spaced refreshes. The separate stress test uses production timing.
 ## Lattice Pi comparison for the migrated origin
 
 The active FastAPI chain uses the following controls. Tests in
-`tests/test_origin_policy.py`, `tests/test_access.py`, `tests/test_server.py`,
-`tests/test_swagger.py` and `tests/test_tracing.py` exercise these boundaries.
+`tests/configurations/test_origin_policy.py`, `tests/middlewares/test_access.py`, `tests/controllers/api/v1/test_server.py`,
+`tests/scripts/test_swagger.py` and `tests/utilities/test_tracing.py` exercise these boundaries.
 
 | Lattice Pi concern | Alpha implementation |
 | --- | --- |

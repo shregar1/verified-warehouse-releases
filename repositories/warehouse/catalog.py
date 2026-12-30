@@ -8,6 +8,7 @@ from fastapi import Depends
 from abstractions.abstraction import ILayer
 from constants.model import Model
 from dependencies.model import ModelDependency
+from dtos.repository.releases import ReplayKey, StoredReplay
 from models.release import Candidate, Release
 
 
@@ -53,10 +54,10 @@ class ReleaseRepository(ILayer):
             AND created_at > timezone('UTC', now()) - INTERVAL '24 hours'
         """, [scope_hash]).fetchone()
         if row:
-            return row[0], self.model(row[1], MappingProxyType(json.loads(row[2])))
+            return StoredReplay(row[0], self.model(row[1], MappingProxyType(json.loads(row[2]))))
 
     @ILayer.step(__name__, "warehouse.save_refresh")
-    def save_refresh(self, connection, scope_hash, request_hash, release):
+    def save_refresh(self, connection, replay: ReplayKey, release):
         connection.execute("""
             DELETE FROM refresh_replay
             WHERE created_at <= timezone('UTC', now()) - INTERVAL '24 hours' OR is_deleted
@@ -64,7 +65,7 @@ class ReleaseRepository(ILayer):
         connection.execute("""
             INSERT INTO refresh_replay (scope_hash, request_hash, release_id, artifacts)
             VALUES (?, ?, ?, ?)
-        """, [scope_hash, request_hash, release.id, json.dumps(dict(release.artifacts))])
+        """, [replay.scope_hash, replay.request_hash, release.id, json.dumps(dict(release.artifacts))])
 
     @ILayer.step(__name__, "warehouse.active")
     def active(self, connection):

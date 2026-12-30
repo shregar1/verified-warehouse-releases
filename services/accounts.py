@@ -9,9 +9,16 @@ from time import time
 from abstractions.abstraction import ILayer
 from constants.model import Model
 from dependencies.repository import RepositoryBinding
-from dtos.request.accounts import Credentials, NewUser, Username
+from dtos.repository.accounts import InsertSession, InsertUser
+from dtos.service.accounts import (
+    AccountProfile,
+    Authenticate,
+    DeleteAccount,
+    EndSession,
+    IssuedToken,
+    Register,
+)
 from exceptions import app
-from models.identity import Identity
 from repositories.accounts import AccountRepository
 from utilities.tracing import stage
 
@@ -23,9 +30,10 @@ def digest(token):
     return hashlib.sha256(token).digest()
 
 
-
 class Accounts(ILayer):
-    def __init__(self, path, blocked_users=frozenset(), stores=None, *, repository=None, repository_factory=None):
+    def __init__(
+        self, path, blocked_users=frozenset(), stores=None, *, repository=None, repository_factory=None
+    ):
         self.stores = stores
         self.blocked_users = blocked_users
         self.path = path
@@ -58,48 +66,60 @@ class Accounts(ILayer):
         return self.repository.session(digest(token), time())
 
     @stage(logger, "accounts.profile")
-    def profile(self, identity: Identity):
-        return {"username": identity.username, "role": identity.role}
+    def profile(self, identity: AccountProfile) -> AccountProfile:
+        return identity
 
     @stage(logger, "accounts.create")
-    def create(self, user: NewUser):
+    def create(self, user: Register) -> AccountProfile:
         salt = secrets.token_bytes(16)
         verifier = self.verifier(user.password, salt)
-        if not self.repository.create(user, salt, verifier):
+        record = InsertUser(username=user.username, role=user.role, salt=salt, verifier=verifier)
+        if not self.repository.create(record):
             raise app.DuplicateUsername()
-        return {"username": user.username, "role": user.role}
+        return AccountProfile(username=user.username, role=user.role)
 
     @stage(logger, "accounts.login")
-    def login(self, credentials: Credentials):
+    def login(self, credentials: Authenticate) -> IssuedToken:
         row = self.repository.credentials(credentials.username)
         # Do the same password work for unknown users.
-        user_id, salt, expected = row or (None, secrets.token_bytes(16), bytes(32))
+        salt = row.salt if row else secrets.token_bytes(16)
+        expected = row.verifier if row else bytes(32)
         actual = self.verifier(credentials.password, salt)
-        if not secrets.compare_digest(actual, expected) or row is None or credentials.username in self.blocked_users:
+        if (
+            not secrets.compare_digest(actual, expected)
+            or row is None
+            or credentials.username in self.blocked_users
+        ):
             raise app.InvalidCredentials()
         if self.stores and self.stores.mongo is not None:
             self.stores.check(user=credentials.username)
         token = secrets.token_urlsafe(32)
         now = int(time())
-        if not self.repository.issue(digest(token.encode()), now, now + SESSION_SECONDS, user_id):
+        session = InsertSession(
+            digest=digest(token.encode()),
+            issued_at=now,
+            expires_at=now + SESSION_SECONDS,
+            user_id=row.user_id,
+        )
+        if not self.repository.issue(session):
             raise app.InvalidCredentials()
-        return {"access_token": token, "token_type": "bearer", "expires_in": SESSION_SECONDS}
+        return IssuedToken(token=token, lifetime=SESSION_SECONDS)
 
     @stage(logger, "accounts.remove")
-    def remove(self, username: Username, identity: Identity):
-        if username == identity.username:
+    def remove(self, command: DeleteAccount) -> str:
+        username = command.target
+        if username == command.actor:
             raise app.SelfRemoval()
         if not self.repository.remove(username):
             raise app.UserNotFound()
-        return {"removed": username}
+        return username
 
     @stage(logger, "accounts.logout")
-    def logout(self, identity: Identity):
-        key = identity.session
+    def logout(self, identity: EndSession) -> None:
+        key = identity.digest
         if key is None:
             raise app.SessionRequired()
         if identity.external_expiry is not None:
             self.repository.block_token(key, identity.external_expiry, time())
         else:
             self.repository.revoke(key)
-        return {"status": "signed out"}

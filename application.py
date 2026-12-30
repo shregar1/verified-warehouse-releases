@@ -22,12 +22,14 @@ from middlewares.security import security_headers
 from orchestrator.warehouse import Warehouse
 from repositories.security import SecurityStores
 from services.credentials import CredentialsPolicy
+from utilities.hmac import DeviceHMAC
 
 
 @ILayer.step(__name__, "application.create")
 def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic, policy=None):
     tokens = service_tokens(token, operator_token)
     policy = policy or SecurityPolicy.from_env()
+    device_signer = DeviceHMAC.from_env(production=policy.production)
     routes = RoutePolicy(CONTROLLERS)
 
     credentials = CredentialsPolicy()
@@ -71,7 +73,7 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic, p
         policy=policy,
     )
 
-    app.add_middleware(RequestContextMiddleware)
+    app.add_middleware(RequestContextMiddleware, signer=device_signer)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, error):

@@ -119,6 +119,8 @@ class OriginPolicyTests(unittest.TestCase):
         with patch.dict("os.environ", WAREHOUSE_ALLOWED_CIDRS=""):
             with self.assertRaises(ValueError):
                 SecurityPolicy.from_env()
+        import secrets
+        self.enterContext(patch.dict("os.environ", ALPHA_DEVICE_HMAC_KEY=secrets.token_hex(32)))
         c = self.client(SecurityPolicy(production=True))
         for path in ("/docs", "/redoc", "/openapi.json"):
             self.assertEqual(c.get(path, headers=self.admin).status_code, 404)

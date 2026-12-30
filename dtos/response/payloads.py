@@ -2,6 +2,8 @@
 
 from typing import Any, Literal
 
+from pydantic import Field
+
 from dtos.response.abstraction import IResponseDTO
 
 
@@ -34,7 +36,7 @@ class User(IResponseDTO):
 
 
 class Login(IResponseDTO):
-    access_token: str
+    access_token: str = Field(repr=False)
     token_type: Literal["bearer"]
     expires_in: int
 

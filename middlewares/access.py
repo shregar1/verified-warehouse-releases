@@ -9,10 +9,11 @@ from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 
-from abstractions.abstraction import ILayer, actor
+from abstractions.abstraction import ILayer, actor, request_fields
 from abstractions.dependency import dependency_scope
 from controllers.responses import failure
 from decorators.access import Role
+from dtos.middleware.request_context import PostRequestContext
 from exceptions.app import ApplicationError
 from middlewares.security import security_headers, validate_transport
 from utilities.budget import Budget, PrincipalBudget
@@ -84,7 +85,14 @@ class Access(ILayer):
         self.requests.take(peer, identity.username)
         if identity.username in self.policy.blocked_users:
             raise HTTPException(403, "Access denied")
-        scope["state"]["identity"] = identity
+        state = scope["state"]
+        post = PostRequestContext.authenticated(
+            state["pre_context"], user_id=identity.user_id, user_urn=identity.user_urn,
+            user_type_id=identity.user_type_id, user_type_code=identity.role,
+        )
+        state.update(identity=identity, post_context=post, request_context=post,
+                     user_id=post.user_id, user_urn=post.user_urn, user_type_id=post.user_type_id)
+        request_fields.set({**request_fields.get(), "request_context": post})
         actor.set(identity)
         if self.stores.redis is not None:
             await run_in_threadpool(self.stores.charge, "authenticated", 300)

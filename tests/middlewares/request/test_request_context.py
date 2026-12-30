@@ -11,10 +11,13 @@ from loguru import logger
 from abstractions.abstraction import ILayer, configure_layer_logging
 from application import create_app
 from orchestrator.warehouse import Warehouse
+from utilities.hmac import DeviceHMAC
 
 
 class RequestContextTests(TestCase):
     def setUp(self):
+        self.proof = DeviceHMAC.from_env().issue()
+        self.device = self.proof.split(".")[1]
         self.path = Path(self.enterContext(TemporaryDirectory())) / "test.db"
 
     def test_rejects_bad_references_on_all_routes_before_auth(self):
@@ -74,14 +77,14 @@ class RequestContextTests(TestCase):
         def read(i):
             headers = {"X-Reference-ID": f"ref-{i}", "X-Idempotency-Key": "ignored"}
             if i:
-                headers.update({"Idempotency-Key": "retry", "X-Device-Fingerprint": "device"})
+                headers.update({"Idempotency-Key": "retry"})
             return c.get("/health", headers=headers)
 
-        with TestClient(app, raise_server_exceptions=False) as c, ThreadPoolExecutor(2) as pool:
+        with TestClient(app, headers={"X-Device-Fingerprint": self.proof}, raise_server_exceptions=False) as c, ThreadPoolExecutor(2) as pool:
             results = list(pool.map(read, range(2)))
             for i, r in enumerate(results):
                 ref = f"ref-{i}"
-                expected = [ref, "retry" if i else None, "device" if i else None]
+                expected = [ref, "retry" if i else None, self.device]
                 self.assertEqual(observed[ref], [*expected, r.headers["x-transaction-id"], *expected])
             r = c.get("/products", headers={"X-Reference-ID": "denied"})
             self.assertEqual(r.status_code, 401)
@@ -112,7 +115,7 @@ class RequestContextTests(TestCase):
                     "Authorization": "Bearer operator",
                     "X-Reference-ID": "ref-1",
                     "Idempotency-Key": "retry-1",
-                    "X-Device-Fingerprint": "device-1",
+                    "X-Device-Fingerprint": self.proof,
                 },
             )
         self.assertEqual(r.status_code, 200)
@@ -124,5 +127,5 @@ class RequestContextTests(TestCase):
         for e in events:
             self.assertEqual(
                 [e["extra"][k] for k in ("reference_id", "idempotency_key", "device_fingerprint")],
-                ["ref-1", log_identity("idempotency_key", "retry-1"), log_identity("device_fingerprint", "device-1")],
+                ["ref-1", log_identity("idempotency_key", "retry-1"), log_identity("device_fingerprint", self.device)],
             )

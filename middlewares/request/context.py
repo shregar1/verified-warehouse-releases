@@ -14,9 +14,11 @@ from abstractions.abstraction import (
     request_fields,
     request_id,
 )
-from constants.request_headers import correlation_headers, parse_headers
+from constants.request_headers import correlation_headers, verified_headers
 from controllers.responses import failure
+from dtos.middleware.request_context import PreRequestContext
 from middlewares.security import security_headers
+from utilities.hmac import DeviceHMAC
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +26,7 @@ logger = logging.getLogger(__name__)
 @contextmanager
 def bind_context(state):
     fields = {key: state[key] for key in ("reference_id", "idempotency_key", "device_fingerprint")}
+    fields["request_context"] = state.get("request_context")
     transaction_token = request_id.set(state["urn"])
     reference_token = reference_urn.set(state["reference_id"])
     fields_token = request_fields.set(fields)
@@ -38,20 +41,25 @@ def bind_context(state):
 
 
 class RequestContextMiddleware(ILayer):
-    def __init__(self, app):
+    def __init__(self, app, *, signer: DeviceHMAC):
         self.app = app
+        self.signer = signer
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
         urn = uuid4().hex
-        fields, error = parse_headers(Headers(scope=scope))
+        fields, error = verified_headers(Headers(scope=scope), self.signer)
         ref = fields["reference_id"]
         state = scope.setdefault("state", {})
         state.update(
             request_id=urn, urn=urn, transaction_id=urn, transaction_urn=urn, reference_urn=ref, **fields
         )
+
+        if not error:
+            pre = PreRequestContext.from_verified(urn, ref, fields["device_fingerprint"], fields["idempotency_key"])
+            state.update(pre_context=pre, request_context=pre)
 
         async def respond(message):
             if message["type"] == "http.response.start":

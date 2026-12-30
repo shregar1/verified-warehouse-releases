@@ -21,7 +21,11 @@ the ten existing routes without starting a server.
 | `decorators/access.py` | Require an explicit role on each controller and share that policy with middleware and OpenAPI |
 | `configurations/`, `middlewares/` | Parse settings, validate service tokens, authorize and bound requests |
 | `factories/`, `dependencies/` | Inject model classes into repositories and build services once per app |
-| `dtos/request/`, `models/`, `exceptions/` | Validate request bodies and define identities, product definitions, releases and domain errors |
+| `dtos/request/`, `dtos/response/` | Validate HTTP bodies, define public payloads and serialize response envelopes |
+| `dtos/orchestrator/` | Carry use-case inputs and separate refresh replay metadata from release data |
+| `dtos/service/` | Define service commands, account results and refresh claims |
+| `dtos/repository/` | Represent storage writes, credential records, session identities and replay records |
+| `models/`, `exceptions/` | Define identities, products, releases and domain errors |
 | `services/` | Manage accounts, admit refreshes, serve pinned reads and verify product contracts |
 | `orchestrator/api/v1/` | Coordinate one operation per request with injected application services |
 | `orchestrator/warehouse.py` | Own the database, schedule builds, pin readers and coordinate atomic publication |
@@ -67,6 +71,29 @@ Existing clients can still launch `server.py` and import from `server`,
 re-export the same implementations. No data conversion or new backing
 service is required. Use [the deployment procedure](OPERATIONS.md) to
 install the complete package tree in the supervised service directory.
+
+### Testing individual layers
+
+Each test module contains one test class. The folder under `tests/` matches
+the source package. For example, `controllers/api/v1/releases.py` defines
+several controllers. The tests for `RefreshController` live in
+`tests/controllers/api/v1/test_refresh_controller.py`. Cross-layer regression
+tests live with the layer whose behavior they exercise.
+
+From the repository root, run a class or discover a package with the project
+root as the import root.
+
+```sh
+uv run --locked python -m unittest -v tests.controllers.api.v1.test_refresh_controller.RefreshControllerTests
+uv run --locked python -m unittest discover -s tests/orchestrator/api/v1 -t .
+uv run --locked python -m unittest discover -s tests/repositories -t .
+```
+
+A refresh moves from `Refresh` to `RefreshInput` to `RefreshCommand`.
+The repository persists a `ReplayKey` for keyed writes. The controller uses
+`RefreshResult.replayed` for the response header and sends only release
+data in the envelope. Operations without inputs do not require empty DTOs.
+Warehouse entities retain their domain models.
 
 ## Run the demo
 
@@ -141,12 +168,32 @@ in `X-Transaction-ID` and `X-Transaction-URN`. Both `X-Reference-ID` and
 `X-Reference-URN` echo the validated client reference. Rejected references
 produce empty reference headers.
 
-The optional `Idempotency-Key` and `X-Device-Fingerprint` remain available in
-request state. Logs contain process-specific keyed digests of these fields.
-Digests rotate at worker restart. Use the transaction URN or reference ID for
-cross-worker tracing. Avoid copying either raw value into a reference ID. Use opaque identifiers of up to 255 characters from
-`A-Z a-z 0-9 : . _ ~ + / = -` without spaces. Keep credentials and personal
-data out of these fields. Only `Idempotency-Key` is recognized for retries.
+Send exactly one `X-Device-Fingerprint` on every HTTP request, including health
+checks and login. Use a server-issued `v1.<32 lowercase hex ID>.<64 lowercase hex HMAC>`.
+This credential can be reused until key rotation. It proves issuance only.
+It cannot attest physical hardware or replace user authentication.
+
+For local testing, set the following in the server shell before startup.
+Provision each client separately and share only its issued credential.
+
+```sh
+export ALPHA_DEVICE_HMAC_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+device="$(.venv/bin/python -m utilities.hmac)"
+```
+
+Production requires a private 32-byte signing key encoded as 64 hex characters.
+Keep it stable across workers and separate from other apps. Without configuration,
+development uses a process-local key unsuitable for separate clients.
+The local Alpha supervisor provisions the paired Swagger proxy automatically.
+
+`request.state.request_context` starts as `PreRequestContext`. After authentication,
+`PostRequestContext` adds trusted user fields. IDs unavailable to service accounts
+can be null. Both DTOs and logs use worker-specific `hmac-…` digests for the device
+ID and optional retry key. These digests cannot be used as device credentials.
+Use the transaction URN for tracing. Keep secrets out of reference IDs.
+
+Only `Idempotency-Key` is recognized for retries. This optional header accepts
+1–255 characters from `A-Z a-z 0-9 : . _ ~ + / = -` without spaces.
 
 For `POST /refresh`, send a unique key for each intended refresh. Retry with
 the same key and product set for up to 24 hours. The same operator gets the

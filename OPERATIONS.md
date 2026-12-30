@@ -53,7 +53,7 @@ the values to the server in its environment. Do not copy credentials into
 the repository, plist, URLs, backup snapshots or test logs. Rotating service
 tokens does not revoke independent user sessions.
 
-To verify the deployed reader without printing a token, run from the root
+To verify the local development reader without printing a token, run from the root
 of this repository.
 
 ```sh
@@ -61,8 +61,10 @@ of this repository.
 from pathlib import Path
 import json
 from scripts.operate import probe
-keys = json.loads((Path.home() / "Library/Application Support/Alpha/credentials.json").read_text())
-print(probe(keys["WAREHOUSE_TOKEN"], keys["WAREHOUSE_OPERATOR_TOKEN"]))
+root = Path.home() / "Library/Application Support/Alpha"
+keys = json.loads((root / "credentials.json").read_text())
+print(probe(keys["WAREHOUSE_TOKEN"], keys["WAREHOUSE_OPERATOR_TOKEN"],
+            fingerprint=(root / "swagger-device").read_text().strip()))
 PY
 ```
 

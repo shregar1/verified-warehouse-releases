@@ -22,7 +22,7 @@ from exceptions.warehouse import ContractError, PublicationError, StaleRelease
 from orchestrator.warehouse import Warehouse
 from utilities.database.duckdb import transaction
 
-HERE = Path(__file__).resolve().parents[1]  # child processes import the project from here, wherever the suite was started
+HERE = Path(__file__).resolve().parents[2]  # child processes import the project from here, wherever the suite was started
 
 
 class WarehouseTests(unittest.TestCase):

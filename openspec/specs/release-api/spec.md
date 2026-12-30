@@ -120,3 +120,29 @@ The ten JSON operations SHALL return transactionUrn, referenceUrn, status, respo
 #### Scenario: Failed request
 - **WHEN** a controller or middleware denies a request
 - **THEN** status is FAILED and data is empty and credentials and internal exception messages are withheld
+
+### Requirement: Layer-specific contracts
+Alpha SHALL separate transport requests from service commands and storage records while retaining the ten existing API operations.
+
+#### Scenario: Creating an account
+- **WHEN** the service stores an account
+- **THEN** the repository receives a salt and verifier without the plaintext password
+
+#### Scenario: Refresh retry
+- **WHEN** the orchestrator returns a replayed result
+- **THEN** the controller sets replay status on the response without exposing internal fields in data
+
+#### Scenario: Discovering layer tests
+- **WHEN** the suite is run from the repository root
+- **THEN** test modules mirror source packages and each contains one test class
+
+### Requirement: Signed HTTP device context
+The request middleware SHALL verify exactly one X-Device-Fingerprint and retain matching request and reference identifiers before and after authentication.
+
+#### Scenario: Untrusted device
+- **WHEN** a fingerprint is missing, duplicated, malformed or incorrectly signed
+- **THEN** return HTTP 400 before dispatch without logging the supplied value
+
+#### Scenario: Authenticated device
+- **WHEN** a verified request authenticates without an idempotency key
+- **THEN** post-validation context carries the verified identity and preserves the original correlation fields

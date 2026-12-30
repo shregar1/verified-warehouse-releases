@@ -4,6 +4,7 @@ import fcntl
 import json
 import logging
 import os
+import secrets
 import shutil
 import signal
 import sqlite3
@@ -23,6 +24,7 @@ import duckdb
 
 from configurations.auth import service_tokens
 from configurations.transport import local_tls
+from utilities.hmac import KEY_ENV, DeviceHMAC
 from utilities.operational_logs import private_log
 
 DB = "warehouse.duckdb"
@@ -105,13 +107,14 @@ def backup(root, day):
         shutil.rmtree(old)
 
 
-def probe(reader, operator):
+def probe(reader, operator, *, fingerprint):
     context = local_tls()
     scheme = "https" if context else "http"
     opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context)) if context else LOCAL
 
     def get(path, token=None):
         headers = {"Authorization": "Bearer " + token} if token else {}
+        headers["X-Device-Fingerprint"] = fingerprint
         headers["X-Reference-ID"] = uuid4().hex
         request = Request(f"{scheme}://127.0.0.1:8000" + path, headers=headers)
         with opener.open(request, timeout=5) as response:
@@ -150,6 +153,18 @@ def supervise(root):
     db = root / "data" / DB
     if not db.is_file() or not (root / "data" / AUTH).is_file():
         raise FileNotFoundError("Restore both databases before starting the service")
+    production = os.getenv("WAREHOUSE_ENV") == "production"
+    if not production:
+        os.environ.setdefault(KEY_ENV, secrets.token_hex(32))
+    signer = DeviceHMAC.from_env(production=production)
+    probe_device = signer.issue()
+    if not production:
+        # Share a credential with the paired local proxy, never the signing key.
+        with TemporaryDirectory(dir=root) as private:
+            device = Path(private) / "swagger-device"
+            device.write_text(signer.issue())
+            device.chmod(0o600)
+            device.replace(root / "swagger-device")
     retry = 0
     while not stopping.is_set():
         day = datetime.now(timezone.utc).date().isoformat()
@@ -180,7 +195,7 @@ def supervise(root):
                 if (retry and monotonic() >= retry) or (not retry and now.date().isoformat() != day):
                     break
                 try:
-                    release = probe(reader, operator)
+                    release = probe(reader, operator, fingerprint=probe_device)
                     failures = 0
                 except Exception:
                     release = None

@@ -176,7 +176,7 @@ class Warehouse(ILayer):
                     raise PublicationError(f"{name}: artifact inputs differ from release manifest")
             release = self.releases.publish(connection, release_id, manifest)
             if replay:
-                self.releases.save_refresh(connection, *replay, release)
+                self.releases.save_refresh(connection, replay, release)
         logger.info("PUBLISHED %s replacing %s", release_id, candidate.base_id)
         return release
 

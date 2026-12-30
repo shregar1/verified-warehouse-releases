@@ -2,6 +2,7 @@ from fastapi import Response
 
 from abstractions.controller import ControllerLayer
 from decorators.access import Role, access
+from dtos.orchestrator.releases import ProductInput, RefreshInput
 from dtos.request.refresh import Refresh
 
 
@@ -38,7 +39,7 @@ class ProductController(ControllerLayer):
     name = "product"
 
     def handle(self, name: str):
-        return self.orchestrator.execute(name)
+        return self.orchestrator.execute(ProductInput(name=name))
 
 
 @access(Role.OPERATOR)
@@ -48,7 +49,7 @@ class RefreshController(ControllerLayer):
     methods = ("POST",)
 
     def handle(self, body: Refresh, response: Response):
-        result, replayed = self.orchestrator.execute(body)
+        result = self.orchestrator.execute(RefreshInput(products=tuple(body.products)))
         if self.idempotency_key:
-            response.headers["Idempotency-Replayed"] = str(replayed).lower()
-        return result
+            response.headers["Idempotency-Replayed"] = str(result.replayed).lower()
+        return result.release

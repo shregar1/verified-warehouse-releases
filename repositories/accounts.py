@@ -9,6 +9,12 @@ from fastapi import Depends, params
 from abstractions.abstraction import ILayer
 from constants.model import Model
 from dependencies.model import ModelDependency
+from dtos.repository.accounts import (
+    InsertSession,
+    InsertUser,
+    PasswordRecord,
+    SessionIdentity,
+)
 from migrations.accounts import migrate
 from models.identity import Identity
 
@@ -55,9 +61,9 @@ class AccountRepository(ILayer):
             yield db
 
     @ILayer.step(__name__, "repository.accounts.identity")
-    def identity(self, key, now):
+    def identity(self, key, now) -> SessionIdentity | None:
         with self.connection() as db:
-            return db.execute(
+            row = db.execute(
                 """
                 SELECT u.username, t.code, u.id, u.urn, t.id FROM sessions s
                 JOIN users u ON u.id = s.user_id JOIN user_type_lk t ON t.id = u.user_type_id
@@ -67,8 +73,10 @@ class AccountRepository(ILayer):
                 (key, now),
             ).fetchone()
 
+        return SessionIdentity(*row) if row else None
+
     @ILayer.step(__name__, "repository.accounts.create")
-    def create(self, user, salt, verifier):
+    def create(self, user: InsertUser):
         with self.connection() as db:
             return db.execute(
                 """
@@ -76,23 +84,25 @@ class AccountRepository(ILayer):
                 SELECT ?, id, ?, ? FROM user_type_lk WHERE code = ? AND NOT is_deleted
                 ON CONFLICT(username) DO NOTHING
             """,
-                (user.username, salt, verifier, user.role),
+                (user.username, user.salt, user.verifier, user.role),
             ).rowcount
 
     @ILayer.step(__name__, "repository.accounts.credentials")
-    def credentials(self, username):
+    def credentials(self, username) -> PasswordRecord | None:
         with self.connection() as db:
-            return db.execute(
+            row = db.execute(
                 """SELECT u.id, u.salt, u.verifier FROM users u
                    JOIN user_type_lk t ON t.id = u.user_type_id
                    WHERE u.username = ? AND NOT (u.is_deleted OR t.is_deleted)""",
                 (username,),
             ).fetchone()
 
+        return PasswordRecord(user_id=row[0], salt=row[1], verifier=row[2]) if row else None
+
     @ILayer.step(__name__, "repository.accounts.issue")
-    def issue(self, key, now, expires, user_id):
+    def issue(self, session: InsertSession):
         with self.connection() as db:
-            db.execute("DELETE FROM sessions WHERE expires <= ?", (now,))
+            db.execute("DELETE FROM sessions WHERE expires <= ?", (session.issued_at,))
             # Never attach a session to a replacement account after password verification.
             return db.execute(
                 """
@@ -100,7 +110,7 @@ class AccountRepository(ILayer):
                 SELECT ?, u.id, ? FROM users u JOIN user_type_lk t ON t.id=u.user_type_id
                 WHERE u.id = ? AND NOT (u.is_deleted OR t.is_deleted)
             """,
-                (key, expires, user_id),
+                (session.digest, session.expires_at, session.user_id),
             ).rowcount
 
     @ILayer.step(__name__, "repository.accounts.remove")

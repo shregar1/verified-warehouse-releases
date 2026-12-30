@@ -1,0 +1,19 @@
+from unittest import TestCase
+from unittest.mock import Mock
+
+from dtos.orchestrator.accounts import RemoveInput
+from dtos.response.payloads import Removed
+from dtos.service.accounts import DeleteAccount
+from orchestrator.api.v1.accounts import RemoveOrchestrator
+
+
+class RemoveOrchestratorTests(TestCase):
+    def test_remove_command_and_response(self):
+        service = Mock()
+        command = DeleteAccount(target="alice", actor="bob")
+        service.remove.return_value = "alice"
+        result = RemoveOrchestrator(service).execute(
+            RemoveInput(username="alice", actor_username="bob")
+        )
+        service.remove.assert_called_once_with(command)
+        self.assertEqual(result, Removed(removed="alice"))

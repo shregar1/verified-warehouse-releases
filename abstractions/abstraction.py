@@ -59,6 +59,10 @@ class ILayer(ABC):
         return request_id.get()
 
     @property
+    def request_context(self):
+        return request_fields.get().get("request_context")
+
+    @property
     def reference_id(self):
         return reference_urn.get()
 
@@ -77,10 +81,11 @@ class ILayer(ABC):
     @staticmethod
     def bound_logger(channel):
         identity = actor.get()
+        context = request_fields.get().get("request_context")
         return logger.bind(
             urn=request_id.get(),
-            idempotency_key=log_identity("idempotency_key", request_fields.get().get("idempotency_key")),
-            device_fingerprint=log_identity("device_fingerprint", request_fields.get().get("device_fingerprint")),
+            idempotency_key=(context.idempotency_key or "-") if context else log_identity("idempotency_key", request_fields.get().get("idempotency_key")),
+            device_fingerprint=context.device_fingerprint if context else log_identity("device_fingerprint", request_fields.get().get("device_fingerprint")),
             reference_id=reference_urn.get(),
             reference_urn=reference_urn.get(),
             user_id=getattr(identity, "user_id", None),

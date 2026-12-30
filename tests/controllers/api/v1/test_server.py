@@ -1,6 +1,7 @@
 import io
 import os
 import re
+import secrets
 import signal
 import sys
 import unittest
@@ -19,8 +20,9 @@ from demo import REPORT, SHARED
 from exceptions.warehouse import ContractError, StaleRelease
 from orchestrator.warehouse import Warehouse
 from scripts.client import ReferenceClient as TestClient
+from utilities.hmac import KEY_ENV, DeviceHMAC
 
-HERE = Path(__file__).resolve().parents[1]
+HERE = Path(__file__).resolve().parents[4]
 
 
 class ServerTests(unittest.TestCase):
@@ -175,7 +177,7 @@ class ServerTests(unittest.TestCase):
         self.warehouse.close()
         command = [sys.executable, "server.py", "--db", str(self.path), "--scale", "0.01", "--port", "0"]
         # no_proxy: urlopen would send its request to a proxy that this machine has configured.
-        self.enterContext(patch.dict(os.environ, {"WAREHOUSE_TOKEN": "read-test", "WAREHOUSE_OPERATOR_TOKEN": "", "WEB_CONCURRENCY": "4", "no_proxy": "*"}))
+        self.enterContext(patch.dict(os.environ, {KEY_ENV: secrets.token_hex(32), "WAREHOUSE_TOKEN": "read-test", "WAREHOUSE_OPERATOR_TOKEN": "", "WEB_CONCURRENCY": "4", "no_proxy": "*"}))
         log = ""
         with Popen(command, cwd=HERE, stdout=DEVNULL, stderr=PIPE, text=True) as process:
             watchdog = Timer(120, process.kill)
@@ -185,7 +187,7 @@ class ServerTests(unittest.TestCase):
                 log += line
                 if "Uvicorn running on" in line:
                     url = re.search(r"http://[\d.:]+", line)[0] + "/release"
-                    with urlopen(Request(url, headers={"Authorization": "Bearer read-test", "X-Reference-ID": "process-test"}), timeout=60) as response:
+                    with urlopen(Request(url, headers={"Authorization": "Bearer read-test", "X-Reference-ID": "process-test", "X-Device-Fingerprint": DeviceHMAC.from_env().issue()}), timeout=60) as response:
                         self.assertEqual(response.status, 200)
                     process.terminate()
         self.assertEqual(process.returncode, 0, log)
