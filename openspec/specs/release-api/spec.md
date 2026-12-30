@@ -111,3 +111,12 @@ The server SHALL be the single coordinator process for its database. It SHALL pu
 #### Scenario: Restart while the disk is still full
 - **WHEN** the server is restarted after a failed commit and the disk is still full
 - **THEN** it serves the last published release, and a refresh that fails there does not change it
+
+### Requirement: Lattice response contract
+The ten JSON operations SHALL return transactionUrn, referenceUrn, status, responseMessage, responseKey, data, errors and timestamp. The boundary SHALL map application exceptions to HTTP errors while preserving status and retry headers.
+#### Scenario: Successful read
+- **WHEN** a reader fetches a release
+- **THEN** data contains the release and transactionUrn matches the response header
+#### Scenario: Failed request
+- **WHEN** a controller or middleware denies a request
+- **THEN** status is FAILED and data is empty and credentials and internal exception messages are withheld

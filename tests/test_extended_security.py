@@ -66,7 +66,7 @@ class ExtendedTests(unittest.TestCase):
             return {"Authorization": "Bearer " + jwt.encode({**claims, **changes}, key, algorithm="RS256")}
 
         h = headers()
-        self.assertEqual(c.get("/auth/me", headers=h).json(), {"username": "tester", "role": "reader"})
+        self.assertEqual(c.get("/auth/me", headers=h).json()["data"], {"username": "tester", "role": "reader"})
         self.assertEqual(c.post("/refresh", headers=h, json={}).status_code, 403)
         for change in [dict(aud="other"), dict(iss="other"), dict(token_use="refresh"), dict(exp=now - 10)]:
             self.assertEqual(c.get("/auth/me", headers=headers(**change)).status_code, 401)

@@ -3,13 +3,15 @@ from time import monotonic
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
-from abstractions.abstraction import ILayer
+from abstractions.abstraction import ILayer, request_id
 from configurations.auth import service_tokens
 from configurations.security import SecurityPolicy
 from controllers.api.v1 import CONTROLLERS
+from controllers.responses import failure
 from decorators.access import Role, RoutePolicy
+from exceptions.app import ApplicationError
 from factories.services import Services
 from middlewares.access import Access
 from middlewares.security import security_headers
@@ -57,19 +59,23 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic, p
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, error):
         # Validation errors can contain the submitted password or entire request.
-        return JSONResponse({"detail": "Invalid request"}, 422)
+        return failure(request.scope, HTTPException(422, "Invalid request"))
+
+    @app.exception_handler(HTTPException)
+    @app.exception_handler(ApplicationError)
+    async def expected_error(request, error):
+        return failure(request.scope, error)
 
     @app.exception_handler(Exception)
     async def internal_error(request, error):
-        return JSONResponse(
-            {"detail": "Internal server error"},
-            500,
-            headers={
-                **security_headers(request.scope),
-                "X-Request-ID": request.state.request_id,
-                "X-Transaction-URN": request.state.request_id,
-            },
-        )
+        # Starlette invokes this outer handler after the request middleware has unwound.
+        reset = request_id.set(request.state.request_id)
+        try:
+            return failure(
+                request.scope, HTTPException(500, "Internal server error"), security_headers(request.scope)
+            )
+        finally:
+            request_id.reset(reset)
 
     for controller in CONTROLLERS:
         controller.register(app.router)

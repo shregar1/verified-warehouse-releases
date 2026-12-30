@@ -11,6 +11,7 @@ from application import create_app
 from configurations.security import SecurityPolicy
 from controllers.api.v1 import CONTROLLERS
 from decorators.access import Role, RoutePolicy
+from exceptions.app import RateLimited
 from middlewares.security import validate_transport
 from utilities.budget import PrincipalBudget
 
@@ -93,7 +94,7 @@ class OriginPolicyTests(unittest.TestCase):
         credentials = {"username": "restricted", "password": "temporary-only-password"}
         c = self.client()
         self.assertEqual(c.post("/auth/users", headers=self.admin, json=credentials).status_code, 201)
-        token = c.post("/auth/login", json=credentials).json()["access_token"]
+        token = c.post("/auth/login", json=credentials).json()["data"]["access_token"]
         blocked = self.client(SecurityPolicy(blocked_users=frozenset(["restricted"])))
         self.assertEqual(
             blocked.get("/auth/me", headers={"Authorization": "Bearer " + token}).status_code, 403
@@ -105,9 +106,9 @@ class OriginPolicyTests(unittest.TestCase):
         quota = PrincipalBudget(clock, limit=3, named_limit=1)
         quota.take("a", "alice")
         for key in [("b", "alice"), ("a", "bob")]:
-            with self.assertRaises(HTTPException) as exc:
+            with self.assertRaises(RateLimited) as exc:
                 quota.take(*key)
-            self.assertEqual(exc.exception.status_code, 429)
+            self.assertEqual(exc.exception.retry_after, 60)
         quota.take("b", "bob")
         quota.take("b", None)
         clock.return_value = 60

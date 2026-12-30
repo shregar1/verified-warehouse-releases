@@ -8,9 +8,9 @@ from hashlib import sha256
 from ipaddress import ip_address, ip_network
 from time import monotonic
 
-from fastapi import HTTPException
-
 from abstractions.abstraction import ILayer
+from exceptions import app
+from models.record import Record
 
 log = logging.getLogger("security")
 
@@ -19,11 +19,11 @@ log = logging.getLogger("security")
 def available():
     try:
         yield
-    except HTTPException:
+    except app.ApplicationError:
         raise
     except Exception as exc:
         log.error("security backend unavailable error=%s", type(exc).__name__)
-        raise HTTPException(503, "Security service unavailable") from None
+        raise app.SecurityUnavailable() from None
 
 
 def setting(name):
@@ -60,17 +60,34 @@ class SecurityStores(ILayer):
     def charge(self, subject, limit):
         with available():
             key = "alpha:quota:" + sha256(subject.encode()).hexdigest()
+            record = Record()
             count, ttl = self.redis.eval(
                 """
-                local count = redis.call('INCR', KEYS[1])
-                if count == 1 then redis.call('EXPIRE', KEYS[1], 60) end
-                return {count, redis.call('TTL', KEYS[1])}
+                local key = KEYS[1]
+                local kind = redis.call('TYPE', key).ok
+                if kind == 'none' or kind == 'string' then
+                    local old, ttl = 0, 60000
+                    if kind == 'string' then
+                        old = tonumber(redis.call('GET', key))
+                        ttl = redis.call('PTTL', key)
+                        if not old or ttl < 0 then return redis.error_reply('Invalid quota') end
+                        redis.call('DEL', key)
+                    end
+                    redis.call('HSET', key, 'count', old, 'urn', ARGV[1], 'created_at', ARGV[2],
+                               'is_deleted', 'false', 'metadata', '{}')
+                    redis.call('PEXPIRE', key, math.max(1, ttl))
+                end
+                local count = redis.call('HINCRBY', key, 'count', 1)
+                redis.call('HSET', key, 'updated_at', ARGV[2])
+                return {count, redis.call('TTL', key)}
             """,
                 1,
                 key,
+                str(record.urn),
+                record.created_at.isoformat(),
             )
             if count > limit:
-                raise HTTPException(429, "Rate limit exceeded", headers={"Retry-After": str(max(ttl, 1))})
+                raise app.RateLimited(retry_after=max(ttl, 1))
 
     @ILayer.step(__name__, "security.blocklist")
     def check(self, **subjects):
@@ -78,6 +95,7 @@ class SecurityStores(ILayer):
             now = datetime.now(UTC)
             query = {
                 "type": {"$in": list(subjects)},
+                "is_deleted": {"$ne": True},
                 "$or": [{"expires_at": None}, {"expires_at": {"$gt": now}}],
             }
             for index, doc in enumerate(self.blocks.find(query, {"type": 1, "value": 1}).limit(10001)):
@@ -86,7 +104,7 @@ class SecurityStores(ILayer):
                 subject = subjects[doc["type"]]
                 value = doc["value"]
                 if subject == value or (doc["type"] == "ip" and ip_address(subject) in ip_network(value)):
-                    raise HTTPException(403, "Access denied")
+                    raise app.AccessDenied()
 
     @ILayer.step(__name__, "security.audit")
     def audit(self, rid, phase, method, route, identity=None, status=None, started=None):
@@ -99,7 +117,7 @@ class SecurityStores(ILayer):
             db.execute(
                 """
                 INSERT INTO public.alpha_audit
-                (urn, phase, method, route, actor, role, status, elapsed_ms)
+                (request_urn, phase, method, route, actor, role, status, elapsed_ms)
                 VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
             """,
                 (

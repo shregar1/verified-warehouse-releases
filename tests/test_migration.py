@@ -45,5 +45,5 @@ class MigrationTests(TestCase):
                 )
                 with TestClient(app) as client:
                     response = client.get("/release", headers={"Authorization": "Bearer " + token})
-                    self.assertEqual(response.json()["id"], token)
+                    self.assertEqual(response.json()["data"]["id"], token)
                     self.assertEqual(client.get("/release").status_code, 401)

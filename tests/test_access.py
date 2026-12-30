@@ -35,7 +35,7 @@ class AccessTests(unittest.TestCase):
         response = client.post("/auth/login", json=self.user)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["cache-control"], "no-store")
-        return response.json()["access_token"]
+        return response.json()["data"]["access_token"]
 
     def test_fail_closed_and_separate_roles(self):
         for token in (None, " ", " operator "):
@@ -51,12 +51,12 @@ class AccessTests(unittest.TestCase):
     def test_session_storage_reopen_logout_expiry_and_removal(self):
         response = self.client.post("/auth/users", headers=self.admin, json=self.user)
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json(), {"username": self.user["username"], "role": "reader"})
+        self.assertEqual(response.json()["data"], {"username": self.user["username"], "role": "reader"})
         self.assertEqual(self.client.post("/auth/users", headers=self.admin, json=self.user).status_code, 409)
         token = self.login(self.client)
         reopened = self.start()
         auth = bearer(token)
-        self.assertEqual(reopened.get("/auth/me", headers=auth).json(), response.json())
+        self.assertEqual(reopened.get("/auth/me", headers=auth).json()["data"], response.json()["data"])
         self.assertEqual(reopened.post("/refresh", json={}, headers=auth).status_code, 403)
         path = Path(self.warehouse.path + ".auth.sqlite3")
         self.assertEqual(os.stat(path).st_mode & 0o077, 0)
@@ -78,10 +78,10 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(self.client.post("/auth/users", headers=self.admin, json=account).status_code, 201)
         wrong = self.client.post("/auth/login", json={**self.user, "password": "not the password"})
         missing = self.client.post("/auth/login", json={**self.user, "username": "unknown"})
-        self.assertEqual((wrong.status_code, wrong.json()), (401, missing.json()))
+        self.assertEqual((wrong.status_code, wrong.json()["responseMessage"]), (401, missing.json()["responseMessage"]))
         self.assertEqual(missing.status_code, 401)
         auth = bearer(self.login(self.client))
-        self.assertEqual(self.client.get("/auth/me", headers=auth).json()["role"], "operator")
+        self.assertEqual(self.client.get("/auth/me", headers=auth).json()["data"]["role"], "operator")
         self.assertEqual(self.client.delete("/auth/users/test.user", headers=auth).status_code, 409)
         self.assertEqual(self.client.post("/auth/users", headers=auth, json=self.user).status_code, 409)
 
@@ -106,7 +106,7 @@ class AccessTests(unittest.TestCase):
             self.assertEqual(response.status_code, 429)
             self.assertEqual(response.headers["retry-after"], "60")
         self.assertEqual(self.warehouse.prune.call_count, 10)
-        self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
+        self.assertEqual(self.client.get("/health").json()["data"], {"status": "ok"})
         self.clock.return_value = 60
         self.assertEqual(self.client.post("/refresh", json={}, headers=self.admin).status_code, 200)
 

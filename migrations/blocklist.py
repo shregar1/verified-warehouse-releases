@@ -1,0 +1,50 @@
+"""Run explicitly with a migration account against Alpha's MongoDB database."""
+
+import os
+from datetime import UTC
+
+from models.record import Record
+
+VALIDATOR = {
+    "$jsonSchema": {
+        "bsonType": "object",
+        "required": list(Record.model_fields),
+        "properties": {
+            "urn": {"bsonType": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"},
+            "created_at": {"bsonType": "date"},
+            "updated_at": {"bsonType": "date"},
+            "is_deleted": {"bsonType": "bool"},
+            "metadata": {"bsonType": "object"},
+        },
+    }
+}
+
+
+def migrate(database):
+    if "blacklist" not in database.list_collection_names():
+        database.create_collection("blacklist", validator=VALIDATOR)
+    collection = database["blacklist"]
+    current = collection.options().get("validator")
+    if current and current != VALIDATOR:
+        raise ValueError("Existing blocklist validator requires manual reconciliation")
+    for doc in collection.find({}, {name: 1 for name in Record.model_fields}):
+        fields = {k: v for k, v in doc.items() if k != "_id"}
+        for key in ("created_at", "updated_at"):
+            if key in fields and fields[key].tzinfo is None:
+                fields[key] = fields[key].replace(tzinfo=UTC)
+        record = Record(**fields).document()
+        additions = {k: v for k, v in record.items() if k not in fields}
+        if additions:
+            guard = {k: {"$exists": False} for k in additions}
+            if not collection.update_one({"_id": doc["_id"], **guard}, {"$set": additions}).matched_count:
+                raise RuntimeError("Concurrent blocklist change, rerun migration")
+    collection.create_index("urn", unique=True)
+    if not current:
+        database.command("collMod", "blacklist", validator=VALIDATOR)
+
+
+if __name__ == "__main__":
+    from pymongo import MongoClient
+
+    with MongoClient(os.environ["WAREHOUSE_MONGO_URI"], tz_aware=True) as client:
+        migrate(client.get_default_database())

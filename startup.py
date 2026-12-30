@@ -19,7 +19,7 @@ def configure_logging():
     logging.basicConfig(
         level=logging.INFO,
         handlers=[handler],
-        format="%(asctime)s %(levelname)s %(name)s request_id=%(request_id)s urn=%(urn)s %(message)s",
+        format="%(asctime)s %(levelname)s %(name)s request_id=%(request_id)s urn=%(urn)s user_id=%(user_id)s user_urn=%(user_urn)s user_type_id=%(user_type_id)s %(message)s",
     )
 
 

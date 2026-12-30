@@ -30,7 +30,7 @@ class RemoveController(AccountController):
     methods = ("DELETE",)
 
     def handle(self, username: Username, request: Request):
-        return self.service.remove(username, request)
+        return self.service.remove(username, request.state.identity)
 
 
 @access(Role.PUBLIC)
@@ -50,7 +50,7 @@ class LogoutController(AccountController):
     methods = ("POST",)
 
     def handle(self, request: Request):
-        return self.service.logout(request)
+        return self.service.logout(request.state.identity)
 
 
 @access(Role.READER)

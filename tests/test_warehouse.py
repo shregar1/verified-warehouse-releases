@@ -417,7 +417,7 @@ with patch("orchestrator.warehouse.transaction", crash):
             table = self.base.artifacts[REPORT]
             actual = {
                 month: [net, shipped, on_time]
-                for month, net, shipped, on_time in connection.execute(f"SELECT * FROM {table}").fetchall()
+                for month, net, shipped, on_time in connection.execute(f"SELECT month, booked_net, shipped_lines, on_time_lines FROM {table}").fetchall()
             }
         self.assertEqual(actual, dict(expected))
 
@@ -555,9 +555,9 @@ from utilities.database.duckdb import transaction
 warehouse = Warehouse(sys.argv[1], 0.01)
 with warehouse.connection() as first, warehouse.connection() as second:
     first.execute("BEGIN")
-    first.execute("INSERT INTO active_release VALUES (2, NULL)")
+    first.execute("INSERT INTO active_release (slot,id) VALUES (2, NULL)")
     with transaction(second):
-        second.execute("INSERT INTO active_release VALUES (2, NULL), (3, NULL)")
+        second.execute("INSERT INTO active_release (slot,id) VALUES (2, NULL), (3, NULL)")
         first.execute("COMMIT")  # the commit that transaction() sends next fails on the duplicate slot
 """
         self.warehouse.close()

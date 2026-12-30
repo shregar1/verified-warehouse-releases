@@ -1,0 +1,69 @@
+"""One response contract for controllers, early denials and framework errors."""
+
+from http import HTTPStatus
+
+from fastapi.responses import JSONResponse
+
+from dtos.response.envelope import Envelope
+from dtos.response.payloads import PAYLOADS
+from exceptions.app import ApplicationError
+from exceptions.http import ControllerError
+
+MESSAGES = {
+    "health": "Service is healthy",
+    "release": "Release retrieved",
+    "products": "Products retrieved",
+    "product": "Product retrieved",
+    "refresh": "Release published",
+    "create": "User created",
+    "remove": "User removed",
+    "login": "Signed in",
+    "logout": "Signed out",
+    "me": "Identity retrieved",
+}
+
+
+def success(operation, data, urn, reference):
+    return Envelope[PAYLOADS[operation]](
+        transaction_urn=urn,
+        reference_urn=reference,
+        status="SUCCESS",
+        response_message=MESSAGES[operation],
+        response_key=operation.upper() + "_SUCCESS",
+        data=data,
+    )
+
+
+def failure(scope, error, headers=None):
+    if isinstance(error, ApplicationError):
+        error = ControllerError(error)
+    state = scope["state"]
+    urn = state["request_id"]
+    reference = state["reference_urn"]
+    status = error.status_code
+    key = getattr(
+        error,
+        "key",
+        {413: "REQUEST_TOO_LARGE", 422: "UNPROCESSABLE_ENTITY"}.get(status, HTTPStatus(status).name),
+    )
+    message = error.detail if isinstance(error.detail, str) else HTTPStatus(status).phrase
+    body = Envelope[dict](
+        transaction_urn=urn,
+        reference_urn=reference,
+        status="FAILED",
+        response_message=message,
+        response_key=key,
+        data={},
+        errors=[],
+    )
+    return JSONResponse(
+        body.model_dump(mode="json", by_alias=True),
+        status,
+        headers={
+            **(error.headers or {}),
+            **(headers or {}),
+            "X-Request-ID": urn,
+            "X-Transaction-URN": urn,
+            "X-Reference-URN": reference,
+        },
+    )

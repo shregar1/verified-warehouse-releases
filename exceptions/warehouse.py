@@ -1,10 +1,4 @@
-class ContractError(RuntimeError):
-    pass
+"""Compatibility imports for warehouse callers."""
+from exceptions.app.warehouse import ContractError, PublicationError, StaleRelease
 
-
-class PublicationError(RuntimeError):
-    pass
-
-
-class StaleRelease(PublicationError):
-    pass
+__all__ = ["ContractError", "PublicationError", "StaleRelease"]

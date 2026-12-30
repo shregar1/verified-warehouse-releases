@@ -5,6 +5,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from abstractions.abstraction import ILayer
+from migrations.accounts import migrate
 
 
 class AccountRepository(ILayer):
@@ -17,17 +18,7 @@ class AccountRepository(ILayer):
         finally:
             os.close(fd)
         with self.connection() as db:
-            db.executescript("""
-                CREATE TABLE IF NOT EXISTS users (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE NOT NULL,
-                    role TEXT NOT NULL, salt BLOB NOT NULL, verifier BLOB NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS revoked (digest BLOB PRIMARY KEY, expires INTEGER NOT NULL);
-                CREATE TABLE IF NOT EXISTS sessions (
-                    digest BLOB PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                    expires INTEGER NOT NULL
-                );
-            """)
+            migrate(db)
 
     @contextmanager
     def connection(self):
@@ -40,8 +31,10 @@ class AccountRepository(ILayer):
         with self.connection() as db:
             return db.execute(
                 """
-                SELECT username, role FROM sessions JOIN users ON users.id = sessions.user_id
-                WHERE digest = ? AND expires > ?
+                SELECT u.username, t.code, u.id, u.urn, t.id FROM sessions s
+                JOIN users u ON u.id = s.user_id JOIN user_type_lk t ON t.id = u.user_type_id
+                WHERE s.digest = ? AND s.expires > ?
+                  AND NOT (s.is_deleted OR u.is_deleted OR t.is_deleted)
             """,
                 (key, now),
             ).fetchone()
@@ -51,17 +44,21 @@ class AccountRepository(ILayer):
         with self.connection() as db:
             return db.execute(
                 """
-                INSERT INTO users (username, role, salt, verifier) VALUES (?, ?, ?, ?)
+                INSERT INTO users (username, user_type_id, salt, verifier)
+                SELECT ?, id, ?, ? FROM user_type_lk WHERE code = ? AND NOT is_deleted
                 ON CONFLICT(username) DO NOTHING
             """,
-                (user.username, user.role, salt, verifier),
+                (user.username, salt, verifier, user.role),
             ).rowcount
 
     @ILayer.step(__name__, "repository.accounts.credentials")
     def credentials(self, username):
         with self.connection() as db:
             return db.execute(
-                "SELECT id, salt, verifier FROM users WHERE username = ?", (username,)
+                """SELECT u.id, u.salt, u.verifier FROM users u
+                   JOIN user_type_lk t ON t.id = u.user_type_id
+                   WHERE u.username = ? AND NOT (u.is_deleted OR t.is_deleted)""",
+                (username,),
             ).fetchone()
 
     @ILayer.step(__name__, "repository.accounts.issue")
@@ -71,7 +68,9 @@ class AccountRepository(ILayer):
             # Never attach a session to a replacement account after password verification.
             return db.execute(
                 """
-                INSERT INTO sessions SELECT ?, id, ? FROM users WHERE id = ?
+                INSERT INTO sessions(digest,user_id,expires)
+                SELECT ?, u.id, ? FROM users u JOIN user_type_lk t ON t.id=u.user_type_id
+                WHERE u.id = ? AND NOT (u.is_deleted OR t.is_deleted)
             """,
                 (key, expires, user_id),
             ).rowcount
@@ -95,4 +94,4 @@ class AccountRepository(ILayer):
     def block_token(self, key, expires, now):
         with self.connection() as db:
             db.execute("DELETE FROM revoked WHERE expires <= ?", (now,))
-            db.execute("INSERT OR IGNORE INTO revoked VALUES (?, ?)", (key, expires))
+            db.execute("INSERT OR IGNORE INTO revoked(digest,expires) VALUES (?, ?)", (key, expires))

@@ -7,9 +7,8 @@ import re
 from pathlib import Path
 from time import time
 
-from fastapi import HTTPException
-
 from abstractions.abstraction import ILayer
+from exceptions import app
 from models.identity import Identity
 from services.accounts import SESSION_SECONDS, digest
 
@@ -113,4 +112,4 @@ class CredentialsPolicy(ILayer):
                 raise ValueError
             return plaintext
         except (InvalidTag, UnsupportedAlgorithm, KeyError, TypeError, ValueError, RecursionError):
-            raise HTTPException(400, "Invalid encrypted request") from None
+            raise app.InvalidEnvelope() from None

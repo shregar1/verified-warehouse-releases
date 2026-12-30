@@ -112,7 +112,10 @@ def probe(reader, operator):
         headers = {"Authorization": "Bearer " + token} if token else {}
         request = Request(f"{scheme}://127.0.0.1:8000" + path, headers=headers)
         with opener.open(request, timeout=5) as response:
-            return json.load(response)
+            body = json.load(response)
+            if body.get("status") != "SUCCESS" or body["transactionUrn"] != response.headers.get("X-Transaction-URN"):
+                raise ValueError("Invalid API response")
+            return body["data"]
 
     if get("/health") != {"status": "ok"}:
         raise ValueError("Unexpected health response")

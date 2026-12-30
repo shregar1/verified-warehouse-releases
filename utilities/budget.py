@@ -2,7 +2,7 @@ import math
 from collections import deque
 from threading import Lock
 
-from fastapi import HTTPException
+from exceptions import app
 
 
 class Budget:
@@ -21,7 +21,7 @@ class Budget:
                 self.times.popleft()
             if len(self.times) >= self.limit:
                 delay = max(1, math.ceil(60 - (now - self.times[0])))
-                raise HTTPException(429, "Rate limit exceeded", headers={"Retry-After": str(delay)})
+                raise app.RateLimited(retry_after=delay)
             self.times.append(now)
 
 
@@ -51,5 +51,5 @@ class PrincipalBudget:
                 deadlines.append(users[0] + 60)
             if deadlines:
                 delay = max(1, math.ceil(max(deadlines) - now))
-                raise HTTPException(429, "Rate limit exceeded", headers={"Retry-After": str(delay)})
+                raise app.RateLimited(retry_after=delay)
             self.events.append((now, peer, username))

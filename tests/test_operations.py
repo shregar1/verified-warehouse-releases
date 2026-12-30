@@ -24,8 +24,8 @@ class OperationTests(unittest.TestCase):
 
     def test_recovery_preserves_users_and_never_revives_sessions(self):
         with self.accounts.connection() as db:
-            db.execute("INSERT INTO users VALUES (1, 'alice', 'reader', X'00', X'00')")
-            db.execute("INSERT INTO sessions VALUES (X'01', 1, 9999999999)")
+            db.execute("INSERT INTO users (id,username,user_type_id,salt,verifier) VALUES (1, 'alice', 1, X'00', X'00')")
+            db.execute("INSERT INTO sessions (digest,user_id,expires) VALUES (X'01', 1, 9999999999)")
         backup(self.root, "2026-12-01")
         folder = self.copies / "2026-12-01"
         self.assertEqual(verify(folder), self.release)
@@ -72,8 +72,8 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(marker.read_text(), "wrong")
         marker.write_text(self.release)
         with Accounts(folder / AUTH).connection() as db:
-            db.execute("INSERT INTO users VALUES (1, 'alice', 'reader', X'00', X'00')")
-            db.execute("INSERT INTO sessions VALUES (X'01', 1, 9999999999)")
+            db.execute("INSERT INTO users (id,username,user_type_id,salt,verifier) VALUES (1, 'alice', 1, X'00', X'00')")
+            db.execute("INSERT INTO sessions (digest,user_id,expires) VALUES (X'01', 1, 9999999999)")
         with self.assertRaisesRegex(ValueError, "sessions"):
             backup(self.root, folder.name)
 

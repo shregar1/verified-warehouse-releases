@@ -2,17 +2,19 @@
 
 import asyncio
 import logging
+import re
 import secrets
 from time import monotonic
 from uuid import uuid4
 
 from fastapi import HTTPException
-from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 
-from abstractions.abstraction import ILayer
+from abstractions.abstraction import ILayer, actor, reference_urn
+from controllers.responses import failure
 from decorators.access import Role
+from exceptions.app import ApplicationError
 from middlewares.security import security_headers, validate_transport
 from models.identity import Identity
 from utilities.budget import Budget, PrincipalBudget
@@ -85,6 +87,7 @@ class Access(ILayer):
         if identity.username in self.policy.blocked_users:
             raise HTTPException(403, "Access denied")
         scope["state"]["identity"] = identity
+        actor.set(identity)
         if self.stores.redis is not None:
             await run_in_threadpool(self.stores.charge, "authenticated", 300)
         if identity.username:
@@ -103,7 +106,12 @@ class Access(ILayer):
 
         rid = uuid4().hex
         reset = request_id.set(rid)
-        scope.setdefault("state", {})["request_id"] = rid
+        headers = Headers(scope=scope)
+        ref = headers.get("x-reference-urn") or headers.get("x-request-id", "")
+        ref = ref if re.fullmatch(r"[A-Za-z0-9:._-]{1,128}", ref) else rid
+        ref_reset = reference_urn.set(ref)
+        actor_reset = actor.set(None)
+        scope.setdefault("state", {}).update(request_id=rid, urn=rid, reference_urn=ref)
         started = monotonic()
         status = None
 
@@ -116,6 +124,7 @@ class Access(ILayer):
                 headers["X-Response-Time"] = f"{(monotonic() - started) * 1000:.1f}ms"
                 headers["X-Request-ID"] = rid
                 headers["X-Transaction-URN"] = rid
+                headers["X-Reference-URN"] = ref
             await send(message)
 
         try:
@@ -159,7 +168,7 @@ class Access(ILayer):
                             status,
                             started,
                         )
-                    except HTTPException:
+                    except ApplicationError:
                         logger.error("audit completion failed urn=%s", rid)
                 logger.info(
                     "actor=%s role=%s method=%s route=%s status=%s elapsed_ms=%.1f",
@@ -171,6 +180,8 @@ class Access(ILayer):
                     (monotonic() - started) * 1000,
                 )
             finally:
+                actor.reset(actor_reset)
+                reference_urn.reset(ref_reset)
                 request_id.reset(reset)
 
     async def dispatch(self, scope, receive, private):
@@ -183,12 +194,8 @@ class Access(ILayer):
                 scope["state"]["audit_started"] = True
             with stage(logger, "authorize"):
                 await self.authorize(scope, headers)
-        except HTTPException as error:
-            response = JSONResponse(
-                {"detail": error.detail},
-                error.status_code,
-                headers={"Connection": "close", **(error.headers or {})},
-            )
+        except (HTTPException, ApplicationError) as error:
+            response = failure(scope, error, {"Connection": "close"})
             return await response(scope, receive, private)
 
         # Count actual bytes too, including requests sent without Content-Length.
@@ -223,10 +230,8 @@ class Access(ILayer):
                     if not part.get("more_body"):
                         break
                 plain = await run_in_threadpool(self.credentials.decrypt, raw, headers)
-            except HTTPException as error:
-                return await JSONResponse(
-                    {"detail": error.detail}, error.status_code, headers={"Connection": "close"}
-                )(scope, receive, private)
+            except (HTTPException, ApplicationError) as error:
+                return await failure(scope, error, {"Connection": "close"})(scope, receive, private)
             scope["headers"] = list(scope["headers"])
             modified = MutableHeaders(scope=scope)
             del modified["transfer-encoding"]

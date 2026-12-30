@@ -10,6 +10,8 @@ from uuid import uuid4
 from loguru import logger
 
 request_id = ContextVar("request_id", default="-")
+reference_urn = ContextVar("reference_urn", default=None)
+actor = ContextVar("actor", default=None)
 _parent = ContextVar("parent_step", default="-")
 _bridge = None
 
@@ -26,7 +28,13 @@ def configure_layer_logging():
         logging.getLogger(fields["channel"]).log(
             record["level"].no,
             record["message"],
-            extra={"urn": fields["urn"], "parent_step": fields["parent"]},
+            extra={
+                "urn": fields["urn"],
+                "parent_step": fields["parent"],
+                "user_id": fields["user_id"],
+                "user_urn": fields["user_urn"],
+                "user_type_id": fields["user_type_id"],
+            },
         )
 
     try:
@@ -49,7 +57,16 @@ class ILayer(ABC):
 
     @staticmethod
     def bound_logger(channel):
-        return logger.bind(urn=request_id.get(), parent=_parent.get(), channel=channel)
+        identity = actor.get()
+        return logger.bind(
+            urn=request_id.get(),
+            reference_urn=reference_urn.get(),
+            user_id=getattr(identity, "user_id", None),
+            user_urn=getattr(identity, "user_urn", None),
+            user_type_id=getattr(identity, "user_type_id", None),
+            parent=_parent.get(),
+            channel=channel,
+        )
 
     @staticmethod
     @contextmanager

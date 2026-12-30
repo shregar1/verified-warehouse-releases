@@ -3,6 +3,7 @@ import logging
 
 from constants.warehouse.product import PRODUCTS
 from exceptions.warehouse import ContractError
+from migrations.records import BUSINESS
 from utilities.tracing import stage
 
 logger = logging.getLogger("warehouse")
@@ -16,7 +17,8 @@ def verify(connection, name, artifact):
     def schema(table):
         return [row[:2] for row in connection.execute(f"DESCRIBE {table}").fetchall()]
 
-    if schema(artifact) != schema("raw_reference"):
+    connection.execute(f"CREATE TEMP VIEW business_rows AS SELECT {BUSINESS} FROM {artifact}")
+    if schema("business_rows") != schema("raw_reference"):
         raise ContractError(f"{name}: schema mismatch")
     grain = ", ".join(product.grain)
     has_null = " OR ".join(f"{column} IS NULL" for column in product.grain)
@@ -25,10 +27,10 @@ def verify(connection, name, artifact):
         HAVING count(*) > 1 OR {has_null} LIMIT 1
     """).fetchone():
         raise ContractError(f"{name}: duplicate or null grain")
-    if connection.execute(f"""
-        (SELECT * FROM {artifact} EXCEPT ALL SELECT * FROM raw_reference)
+    if connection.execute("""
+        (SELECT * FROM business_rows EXCEPT ALL SELECT * FROM raw_reference)
         UNION ALL
-        (SELECT * FROM raw_reference EXCEPT ALL SELECT * FROM {artifact})
+        (SELECT * FROM raw_reference EXCEPT ALL SELECT * FROM business_rows)
         LIMIT 1
     """).fetchone():
         raise ContractError(f"{name}: raw-source reconciliation failed")

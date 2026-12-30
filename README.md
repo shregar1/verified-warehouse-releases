@@ -91,7 +91,33 @@ programs query the warehouse without opening the DuckDB file. It takes the same
 publishes a first release if the database has none. Interactive docs are at
 `/docs`.
 
-| Request | Result |
+### Response contract
+
+All ten JSON operations use the Lattice response envelope. Client code
+should read the previous payload from `data`, including `data.access_token`
+for login and `data.id` for releases. On errors, use the HTTP status,
+`responseKey` and `responseMessage`. A successful health check looks like this.
+
+```json
+{
+  "transactionUrn": "516b4643f8164b17b3d4a0a5db8a1cb6",
+  "referenceUrn": "516b4643f8164b17b3d4a0a5db8a1cb6",
+  "status": "SUCCESS",
+  "responseMessage": "Service is healthy",
+  "responseKey": "HEALTH_SUCCESS",
+  "data": {"status": "ok"},
+  "errors": [],
+  "timestamp": "2026-12-30T06:10:00Z"
+}
+```
+
+The server generates `transactionUrn`. An optional validated
+`X-Reference-URN` or client `X-Request-ID` supplies a separate reference.
+Failed requests return `FAILED` and an empty data object. Application
+exceptions live in `exceptions/app/`. Controllers map them to HTTP through
+`exceptions/http/`. See [upgrade steps](OPERATIONS.md#record-and-response-migration).
+
+| Request | Result in data |
 | --- | --- |
 | `GET /health` | Public liveness only, `{"status":"ok"}` |
 | `GET /release` | Active release and its artifact per product |

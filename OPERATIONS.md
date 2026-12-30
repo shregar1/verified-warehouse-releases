@@ -233,3 +233,46 @@ Each instrumented step emits `event=starting` and `event=completed` with
 the same parent. Completion records elapsed milliseconds and the outcome,
 including exception types. Inspect the HTTP status for the final result.
 A handled rejection can complete the HTTP middleware normally.
+
+## Record and response migration
+
+Stop the previous coordinator and keep a recovery copy of both databases and
+any DuckDB WAL together. Allow free space for a second warehouse during the
+upgrade. For large databases run initialization offline before enabling the
+supervisor's readiness deadline. In the installed app directory, with the
+worker stopped and the usual scale of 1, run this once.
+
+```sh
+.venv/bin/python - <<'PY'
+from contextlib import closing
+from pathlib import Path
+from orchestrator.warehouse import Warehouse
+from repositories.accounts import AccountRepository
+path = Path("../data/warehouse.duckdb").resolve()
+assert path.is_file() and Path(str(path)+".auth.sqlite3").is_file()
+with closing(Warehouse(path, 1)) as warehouse:
+    warehouse.checkpoint()
+AccountRepository(str(path)+".auth.sqlite3")
+PY
+```
+
+The upgrade retains the active release and artifact names. Legacy rows get
+migration timestamps when original dates are unavailable. New immutable
+warehouse rows receive their own UUIDs and UTC timestamps at build time.
+The product API omits the five storage fields. Pruning, account removal and
+session revocation retain their previous physical deletion behavior.
+
+Local users now reference `user_type_lk.id` through `user_type_id`. The
+lookup stores the two role codes, display labels, descriptions and common
+record fields. No named administrator is seeded. Roll back the application
+and the pre-upgrade database pair together if required.
+
+For managed stores, apply `migrations/audit.sql` as the PostgreSQL schema
+owner. Audit correlation now uses `request_urn`. A distinct UUID `urn`
+identifies each phase row. Run `uv run --locked python -m migrations.blocklist`
+with a migration credential for an Alpha-owned MongoDB database after
+updating all blocklist writers to include the fields returned by
+`models.record.Record().document()`. The migration refuses to overwrite
+a different validator. The API runtime needs only read access. Redis quota
+keys upgrade from counters to hashes on access, retaining the count and
+remaining lifetime. Stop older writers before switching formats.

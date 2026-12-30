@@ -24,7 +24,7 @@ class RecoveryStress(unittest.TestCase):
     def read(self):
         response = self.client.get(f"/products/{REPORT}")
         self.assertEqual(response.status_code, 200)
-        return response.json()
+        return response.json()["data"]
 
     def refresh(self):
         return self.client.post("/refresh", json={"products": [SHARED]})
@@ -32,7 +32,7 @@ class RecoveryStress(unittest.TestCase):
     def publish(self, previous=None):
         response = self.refresh()
         self.assertEqual(response.status_code, 200)
-        release = response.json()
+        release = response.json()["data"]
         report = self.read()
         self.assertEqual(report["release"], release["id"])
         self.assertEqual(report["artifact"], release["artifacts"][REPORT])
@@ -71,7 +71,7 @@ class RecoveryStress(unittest.TestCase):
                 finish.set()
             response = pending.result(timeout=60)
             self.assertEqual(response.status_code, 500)
-            self.assertEqual(response.json()["detail"], "Refresh failed")
+            self.assertEqual(response.json()["responseMessage"], "Refresh failed")
         self.assertEqual(self.read(), before)
         print("PASS 40 consistent reads, 40 conflicts, 40 invalid requests and failed publication")
 

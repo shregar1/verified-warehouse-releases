@@ -36,24 +36,28 @@ class ServerTests(unittest.TestCase):
 
     def test_serves_nothing_before_the_first_release_then_reads_and_refreshes(self):
         warehouse, client = self.warehouse, self.client
-        self.assertEqual(client.get("/health").json(), {"status": "ok"})
+        self.assertEqual(client.get("/health").json()["data"], {"status": "ok"})
         self.assertEqual(client.get("/release").status_code, 503)
         self.assertEqual(client.get(f"/products/{REPORT}").status_code, 503)
 
-        first = client.post("/refresh", json={}).json()
+        first = client.post("/refresh", json={}).json()["data"]
         self.assertEqual(first["artifacts"].keys(), PRODUCTS.keys())
-        self.assertEqual(client.get("/release").json(), first)
-        self.assertEqual(client.get("/health").json(), {"status": "ok"})
-        with patch.object(warehouse, "connection", side_effect=ContractError), self.assertRaises(ContractError):
-            client.get("/health")  # the liveness check has to fail with the database
-        listed = client.get("/products").json()
+        self.assertEqual(client.get("/release").json()["data"], first)
+        self.assertEqual(client.get("/health").json()["data"], {"status": "ok"})
+        with patch.object(warehouse, "connection", side_effect=ContractError("private failure")):
+            outage = client.get("/health")
+            self.assertEqual(outage.status_code, 500)
+            self.assertEqual(outage.json()["responseKey"], "CONTRACT_ERROR")
+            self.assertNotIn("private failure", outage.text)
+            self.assertNotIn("retry-after", outage.headers)
+        listed = client.get("/products").json()["data"]
         self.assertEqual(listed.keys(), PRODUCTS.keys())
         self.assertEqual(listed[REPORT], {"owner": "Reporting", "grain": ["month"],
                                           "dependencies": ["daily_region_sales", "daily_shipmode_performance"]})
 
         reader = warehouse.reader()
         with patch.object(warehouse, "active", wraps=warehouse.active) as read:
-            body = client.get(f"/products/{REPORT}").json()
+            body = client.get(f"/products/{REPORT}").json()["data"]
         read.assert_called_once()  # so count and sample come from one release
         self.assertEqual(body["release"], first["id"])
         self.assertEqual(body["artifact"], first["artifacts"][REPORT])
@@ -64,10 +68,10 @@ class ServerTests(unittest.TestCase):
         with patch.dict(PRODUCTS, {"declared_later": PRODUCTS[REPORT]}):
             self.assertEqual(client.get("/products/declared_later").status_code, 404)
 
-        second = client.post("/refresh", json={"products": [SHARED]}).json()
+        second = client.post("/refresh", json={"products": [SHARED]}).json()["data"]
         self.assertNotEqual(second["id"], first["id"])
         self.assertTrue(all(second["artifacts"][name] != first["artifacts"][name] for name in PRODUCTS))
-        self.assertEqual(client.get(f"/products/{REPORT}").json()["release"], second["id"])
+        self.assertEqual(client.get(f"/products/{REPORT}").json()["data"]["release"], second["id"])
 
         with patch.object(warehouse, "publish", side_effect=StaleRelease("superseded")):
             self.assertEqual(client.post("/refresh", json={}).status_code, 409)
@@ -75,7 +79,7 @@ class ServerTests(unittest.TestCase):
         with patch.object(warehouse, "prune", side_effect=ContractError):
             self.assertEqual(client.post("/refresh", json={}).status_code, 500)
         # A failed refresh does not block the next, and an empty one rebuilds nothing.
-        self.assertEqual(client.post("/refresh", json={}).json()["artifacts"], second["artifacts"])
+        self.assertEqual(client.post("/refresh", json={}).json()["data"]["artifacts"], second["artifacts"])
 
     def test_rejects_unknown_products(self):
         self.assertEqual(self.client.get("/products/nope").status_code, 404)
@@ -94,7 +98,7 @@ class ServerTests(unittest.TestCase):
 
     def test_overlapping_refresh_is_rejected_before_it_builds(self):
         building, finish, build = Event(), Event(), self.warehouse.build
-        served = self.client.post("/refresh", json={}).json()["id"]
+        served = self.client.post("/refresh", json={}).json()["data"]["id"]
 
         def slow_build(*args, **kwargs):
             candidate = build(*args, **kwargs)
@@ -112,10 +116,10 @@ class ServerTests(unittest.TestCase):
             first.start()
             self.assertTrue(building.wait(timeout=30))
             second = self.client.post("/refresh", json={})
-            self.assertEqual(self.client.get(f"/products/{REPORT}").json()["release"], served)
+            self.assertEqual(self.client.get(f"/products/{REPORT}").json()["data"]["release"], served)
             finish.set()
             first.join(timeout=60)
-        self.assertEqual((second.status_code, second.json()["detail"]), (409, "Another refresh is running"))
+        self.assertEqual((second.status_code, second.json()["responseMessage"]), (409, "Another refresh is running"))
         self.assertEqual((statuses, builds.call_count), ([200], 1))
         self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
 
@@ -123,7 +127,7 @@ class ServerTests(unittest.TestCase):
         app = create_app(self.warehouse, token="s3cr\u00e9t", operator_token="operator")
         client = TestClient(app, client=("127.0.0.1", 50000))  # as from a proxy on this machine
         health = client.get("/health")
-        self.assertEqual(health.json(), {"status": "ok"})
+        self.assertEqual(health.json()["data"], {"status": "ok"})
         guarded = [("GET", "/release"), ("GET", "/products"), ("GET", f"/products/{REPORT}"), ("POST", "/refresh"),
                    ("GET", "/docs"), ("GET", "/openapi.json"), ("GET", "/health/"), ("GET", "/no-such-page")]
 
@@ -163,7 +167,7 @@ class ServerTests(unittest.TestCase):
 
     def test_graceful_shutdown_checkpoints_without_closing_the_owner(self):
         with self.client as client:
-            release = client.post("/refresh", json={}).json()
+            release = client.post("/refresh", json={}).json()["data"]
         self.assertFalse(Path(f"{self.path}.wal").exists())
         self.assertEqual(self.warehouse.active().id, release["id"])
 

@@ -18,6 +18,7 @@ import duckdb
 from abstractions.abstraction import ILayer
 from constants.warehouse.product import PRODUCTS
 from exceptions.warehouse import PublicationError, StaleRelease
+from migrations.records import PRODUCT_FIELDS
 from migrations.warehouse import initialize
 from models.release import Candidate, Release
 from repositories.warehouse import catalog
@@ -120,7 +121,7 @@ class Warehouse(ILayer):
         with self.connection() as connection, transaction(connection):
             log(f"START {monotonic():.3f} {product.owner}: {name}")
             sql = product.sql.format_map(inputs)
-            connection.execute(f"CREATE TABLE {artifact} AS {sql}")
+            connection.execute(f"CREATE TABLE {artifact} AS SELECT *, {PRODUCT_FIELDS} FROM ({sql})")
             checks = self._verify(connection, name, artifact)
             catalog.record(connection, artifact, name, self.source, product.contract, inputs, checks)
         log(f"VERIFIED {monotonic():.3f} {name} {artifact} ({checks['rows']:,} rows)")

@@ -2,11 +2,10 @@ import logging
 from decimal import Decimal
 from threading import Lock
 
-from fastapi import HTTPException
-
 from abstractions.abstraction import ILayer
 from constants.warehouse.product import PRODUCTS
 from dtos.request.refresh import Refresh
+from exceptions import app
 from exceptions.warehouse import ContractError, PublicationError, StaleRelease
 from utilities.budget import Budget
 from utilities.tracing import stage
@@ -38,7 +37,7 @@ class ReleaseService(ILayer):
             return self.warehouse.reader()
         except PublicationError as error:
             logger.warning("Release unavailable error=%s", type(error).__name__)
-            raise HTTPException(503, "Release unavailable") from error
+            raise app.ReleaseUnavailable() from error
 
     @ILayer.step(__name__, "releases.health")
     def health(self):
@@ -59,11 +58,11 @@ class ReleaseService(ILayer):
     @stage(logger, "product")
     def product(self, name: str):
         if name not in PRODUCTS:
-            raise HTTPException(404, "Unknown product")
+            raise app.UnknownProduct()
         # One reader serves the whole response, so count and sample share a release.
         pinned = self.reader()
         if name not in pinned.release.artifacts:  # declared after this release was published
-            raise HTTPException(404, "Product unavailable")
+            raise app.ProductUnavailable()
         return {
             "product": name,
             "release": pinned.release.id,
@@ -76,10 +75,10 @@ class ReleaseService(ILayer):
     def refresh(self, body: Refresh):
         unknown = sorted(set(body.products) - PRODUCTS.keys())
         if unknown:
-            raise HTTPException(422, "Unknown products")
+            raise app.InvalidProducts()
         # A second build would only lose the publication race, after doing all the work.
         if not self.refreshing.acquire(blocking=False):
-            raise HTTPException(409, "Another refresh is running")
+            raise app.RefreshBusy()
         try:
             self.builds.take()
             logger.info("refresh requested=%s", sorted(set(body.products)))
@@ -89,9 +88,9 @@ class ReleaseService(ILayer):
             return _release(self.warehouse.publish(candidate))
         except StaleRelease as error:
             logger.warning("Stale refresh")
-            raise HTTPException(409, "Release changed, retry refresh") from error
+            raise app.ReleaseChanged() from error
         except (ContractError, PublicationError) as error:
             logger.error("Refresh failed error=%s", type(error).__name__)
-            raise HTTPException(500, "Refresh failed") from error
+            raise app.RefreshFailed() from error
         finally:
             self.refreshing.release()

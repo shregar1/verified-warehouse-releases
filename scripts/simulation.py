@@ -76,7 +76,11 @@ class SimulationRunner:
         self.case = f"{name}: {method} {path}"
         response = self.client.request(method, path, **kwargs)
         check("status", response.status_code, status)
-        yield response.json()
+        body = response.json()
+        check("envelope status", body["status"], "SUCCESS" if status < 400 else "FAILED")
+        check("transaction URN", body["transactionUrn"], response.headers["x-transaction-urn"])
+        check("reference URN", body["referenceUrn"], response.headers["x-reference-urn"])
+        yield body["data"]
         self.called.add((method, response.request.url.path))
         self.passed += 1
         print(f"PASS {self.case}")
