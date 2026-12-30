@@ -1,0 +1,28 @@
+# warehouse-access Specification
+
+## Purpose
+
+Protect the warehouse origin and grant named users only the access their role requires.
+
+## Requirements
+
+### Requirement: Origin access
+The server SHALL reject missing reader configuration and identical role credentials. Only health and login SHALL be public. Only operators SHALL refresh or manage accounts.
+
+#### Scenario: Reader attempts a write
+- **WHEN** a reader requests a refresh or creates an account
+- **THEN** the server returns 403 before the work starts
+
+### Requirement: User sessions
+The server SHALL store salted password verifiers and session digests and support provisioning, login, identity, logout and account removal.
+
+#### Scenario: Session ends
+- **WHEN** a user logs out, expires or is removed
+- **THEN** the affected session no longer authorizes requests
+
+### Requirement: Bounded and private responses
+The server SHALL limit request sizes, product counts, traffic, logins and builds. It SHALL withhold exception details and health metadata and mark responses no-store.
+
+#### Scenario: Excessive traffic
+- **WHEN** a client exceeds a rolling request budget
+- **THEN** it receives 429 and a retry delay

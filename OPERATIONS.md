@@ -80,16 +80,41 @@ new service credentials first. If the agent has never been installed, use
 The first start each UTC day makes a local snapshot. At midnight UTC the
 supervisor gracefully stops the child for a brief maintenance window. It
 copies DuckDB with any matching WAL, backs up SQLite, clears copied sessions,
-checks the active release and row counts, runs SQLite integrity checks, and
-renames the completed directory into `backups/YYYY-MM-DD`. A failed copy
-is logged and retried after an hour. The seven newest successful snapshots
-are retained. The daily interval is a target, not a guarantee during outages.
+and verifies both databases before renaming the directory into
+`backups/YYYY-MM-DD`. On a same-day restart it rechecks the published copy
+read-only against its own `release.txt`. The live release can be newer.
+
+Verification checks the source ID, recorded dependencies, contract results
+and row counts of published tables, SQLite integrity and absence of sessions.
+It does not recompute every product value. The supervisor keeps seven daily
+snapshots and retries backup failures after an hour.
+
+If `backup_ok` is false, inspect the service log. A damaged daily directory
+stays in place and blocks replacement. Stop the agent, move that directory
+to a private location outside `backups/` for investigation and restart the
+agent. Confirm that today's snapshot passes before relying on it.
+
+### Restore a snapshot
 
 1. Stop the service. Keep the old data directory intact for rollback.
 2. Copy the selected backup into a fresh private staging directory. Never
-   mix WAL files from different snapshots. Run `scripts.operate.verify` on
-   that directory using a resolved absolute Path and compare the returned
-   ID with `release.txt`.
+   mix WAL files from different snapshots. From the checkout, set `staging`
+   to the copied directory and run the following check. Stop on any error.
+
+   ```sh
+   uv run --locked python - "$staging" <<'PY'
+   import sys
+   from pathlib import Path
+   from scripts.operate import verify
+
+   folder = Path(sys.argv[1]).resolve(strict=True)
+   expected = (folder / "release.txt").read_text().strip()
+   if verify(folder) != expected:
+       raise SystemExit("Release marker mismatch")
+   print("Verified release", expected)
+   PY
+   ```
+
 3. Review restored accounts and remove revoked users before reopening access.
    Replace the data directory as a unit, keeping owner-only permissions.
 4. Bootstrap the agent. Verify release ID, an authenticated product read,

@@ -5,6 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+import duckdb
+
 from accounts import Accounts
 from scripts.operate import AUTH, DB, backup, verify
 from warehouse import Warehouse
@@ -43,6 +45,48 @@ class OperationTests(unittest.TestCase):
             backup(self.root, f"2026-12-{day:02}")
         self.assertEqual(len(list(self.copies.iterdir())), 7)
         self.assertFalse((self.copies / "2026-12-01").exists())
-        with patch("scripts.operate.verify") as checked:
-            backup(self.root, "2026-12-08")
-            checked.assert_not_called()
+        folder = self.copies / "2026-12-08"
+        with closing(Warehouse(self.root / "data" / DB, 0.01)) as wh:
+            self.assertNotEqual(wh.publish(wh.build(wh.active(), ())).id, self.release)
+        with patch("scripts.operate.verify", wraps=verify) as checked:
+            backup(self.root, folder.name)
+            checked.assert_called_once_with(folder, read_only=True)
+        self.assertEqual(verify(folder), self.release)
+
+    def test_incomplete_daily_copy_is_preserved_and_reported(self):
+        backup(self.root, "2026-12-01")
+        folder = self.copies / "2026-12-02"
+        folder.mkdir()
+        with self.assertRaises(FileNotFoundError):
+            backup(self.root, folder.name)
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertEqual(verify(self.copies / "2026-12-01"), self.release)
+
+    def test_reuse_checks_marker_and_sessions(self):
+        folder = self.copies / "2026-12-01"
+        backup(self.root, folder.name)
+        marker = folder / "release.txt"
+        marker.write_text("wrong")
+        with self.assertRaisesRegex(ValueError, "marker"):
+            backup(self.root, folder.name)
+        self.assertEqual(marker.read_text(), "wrong")
+        marker.write_text(self.release)
+        with Accounts(folder / AUTH).connection() as db:
+            db.execute("INSERT INTO users VALUES (1, 'alice', 'reader', X'00', X'00')")
+            db.execute("INSERT INTO sessions VALUES (X'01', 1, 9999999999)")
+        with self.assertRaisesRegex(ValueError, "sessions"):
+            backup(self.root, folder.name)
+
+    def test_reuse_rejects_inconsistent_evidence_even_when_counts_match(self):
+        for day, change in enumerate((
+            "source='other'",
+            """inputs='{"line_financials":"missing"}'""",
+            """checks=json_merge_patch(checks, '{"grain":false}')""",
+        ), 1):
+            with self.subTest(change=change):
+                folder = self.copies / f"2026-12-{day:02}"
+                backup(self.root, folder.name)
+                with closing(duckdb.connect(str(folder / DB))) as db:
+                    db.execute(f"UPDATE verified_artifact SET {change} WHERE product='daily_region_sales'")
+                with self.assertRaisesRegex(ValueError, "daily_region_sales"):
+                    backup(self.root, folder.name)
