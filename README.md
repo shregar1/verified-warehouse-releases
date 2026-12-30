@@ -1,165 +1,191 @@
-# Verified warehouse releases
+# Alpha
 
-[Engineering rules, request flow and repository structure](docs/rules.md)
+**Alpha publishes sales and fulfillment data as one verified warehouse release.** A report can read
+booked revenue and shipped line counts from the same release while the next one builds.
 
-Two squads build Sales and Fulfillment products concurrently over a shared
-TPC-H model. Readers pin a verified release, and a publication race demonstrates
-why a candidate can pass its contract and still be stale.
+Sales and Fulfillment both depend on a shared calculation for each order line. If that calculation
+changes halfway through a Sales refresh, the Sales totals can be correct for an input that is already
+obsolete. Alpha checks the input versions again at publication. It rejects the stale result and keeps
+the last good release available.
 
-See [extended security settings](OPERATIONS.md#extended-origin-controls)
-for TLS, signed reader tokens, encrypted requests, distributed quotas,
-blocklists and audit logging.
+[Run the demo](#run-the-demo) · [Database canvas](#database-canvas) · [API canvas](#api-canvas) · [Run the server](#run-the-server) · [Python example](#use-it-from-python) · [Repository](#repository-structure) · [Security](#security-and-access) · [Rules](#engineering-rules)
 
-## Application layout
+## How it works
 
-Alpha follows the Lattice Pi package layout. `main.py` loads configuration,
-opens one DuckDB owner and starts the coordinator. `startup.py` sets up logs
-and publishes only if no release exists. `app.Application` assembles
-the ten existing routes without starting a server.
+A single Python coordinator owns a DuckDB file. It builds four data products from a fixed TPC-H
+snapshot. A product is a named dataset with an owner, a row key (its *grain*), a build query and a
+separate query that checks the result. FastAPI exposes the catalog, sample rows and refresh operations.
+SQLite stores local accounts and sessions alongside the warehouse.
 
-| Location | Responsibility |
-| --- | --- |
-| `abstractions/`, `controllers/api/v1/` | Register request-scoped controllers with the original public paths and operation IDs |
-| `decorators/access.py` | Require an explicit role on each controller and share that policy with middleware and OpenAPI |
-| `configurations/`, `middlewares/` | Parse settings, validate service tokens, authorize and bound requests |
-| `factories/`, `dependencies/` | Inject model classes into repositories and build services once per app |
-| `dtos/request/`, `dtos/response/` | Validate HTTP bodies, define public payloads and serialize response envelopes |
-| `dtos/orchestrator/` | Carry use-case inputs and separate refresh replay metadata from release data |
-| `dtos/service/` | Define service commands, account results and refresh claims |
-| `dtos/repository/` | Represent storage writes, credential records, session identities and replay records |
-| `models/`, `exceptions/` | Define identities, products, releases and domain errors |
-| `services/` | Manage accounts, admit refreshes, serve pinned reads and verify product contracts |
-| `orchestrator/api/v1/` | Coordinate one operation per request with injected application services |
-| `services/warehouse.py` | Own the database, schedule builds, pin readers and coordinate atomic publication |
-| `repositories/`, `migrations/` | Execute SQLite and DuckDB statements and initialize the existing catalog |
-| `constants/warehouse/`, `utilities/` | Define products, plan dependencies, bound traffic, trace requests and finalize transactions |
-| `scripts/`, `tests/` | Run local tools, operations, simulations and regression tests |
+| Product | Owner | One row per | What it measures |
+| --- | --- | --- | --- |
+| `line_financials` | Shared models | Order and line number | Net value after discount, ship date and mode, and whether receipt was on or before the commitment date |
+| `daily_region_sales` | Sales | Order date and customer region | Lines booked and their net value, using the customer's nation and region |
+| `daily_shipmode_performance` | Fulfillment | Ship date and ship mode | Lines shipped and lines received on time |
+| `monthly_commercial_summary` | Reporting | Calendar month | Booked net value, shipped lines and on-time lines |
 
-Each controller receives a fresh orchestrator through FastAPI. Each orchestrator
-declares one or more service dependencies. The application shares services so
-concurrent requests use the same admission locks and budgets. For example, the refresh orchestrator enters admission, prunes
-unreachable artifacts, builds a candidate and publishes the release. The
-controller converts application exceptions into HTTP errors and wraps results
-in the existing response envelope.
+An order line booked in January and shipped in February contributes its net value to January and
+one shipped line to February. Reporting combines the two monthly series with a full join and fills missing measures with
+zero. The [product definitions](constants/warehouse/definitions.py) contain both versions of each
+calculation, including the independent check against the source tables.
 
-See the [dependency and factory chain](docs/rules.md#required-dependency-and-factory-chain)
-for model, repository, service, orchestrator, middleware, exception, DTO and utility wiring.
-Response DTO types come from the API declarations. Request bodies keep their
-explicit validation schemas.
+### From a refresh to a release
 
-Middleware binds a per-request dependency cache that follows FastAPI thread
-hops and warehouse workers. Standalone callers reuse local bindings.
-`RepositoryDependency` calls `RepositoryFactory` on first use. The factory
-reads the repository constructor's `Depends(ModelDependency(...))` declaration
-and obtains the model class from `ModelFactory`. The default factories run
-within the request trace. Authentication resolves the identity repository
-before the user is known. The API and warehouse share one product repository
-per request. SQLite initialization, warehouse ownership and admission controls
-stay outside the request cache.
+1. **Plan the work.** The [coordinator](services/warehouse.py) starts from the active release. It
+   rebuilds requested products, products with missing or incompatible verification records, and their
+   downstream consumers. A change to the dependencies, grain, build SQL or check SQL changes the contract.
+2. **Build in dependency order.** Once the shared line model is ready, two workers can build Sales
+   and Fulfillment concurrently. Reporting waits for both. Each new version gets its own DuckDB table
+   named `artifact_<id>`.
+3. **Verify each version.** Check the schema, require a unique non-null grain, then compare the result
+   with the source calculation using `EXCEPT ALL` in both directions. This catches extra rows, missing
+   rows and differences in duplicate counts. The artifact and its verification record commit together.
+4. **Publish once.** A candidate holds the starting release ID and a proposed map of product names to
+   artifact IDs. Under the publication lock, Alpha checks that the base is still current, every product
+   is present and each artifact used the exact inputs in that map. One transaction writes the release,
+   switches the active pointer and records any keyed refresh result.
+5. **Read a stable version.** A reader pins the release map for its lifetime. New readers see the
+   new release. A failed build leaves the active pointer alone, even if another worker has already
+   finished an artifact.
 
-To substitute a class for one warehouse, pass
-`repository_factory=RepositoryFactory(ModelFactory({Model.PRODUCT: CustomProduct}))`
-to `Warehouse`. Add new domain classes to both registries and the model enum.
+For example, refreshing `daily_region_sales` also rebuilds `monthly_commercial_summary`. With valid
+inputs, Alpha reuses `line_financials` and `daily_shipmode_performance`. Refreshing `line_financials`
+rebuilds all four. An empty target list can publish a new release that reuses every artifact.
 
-Alpha uses synchronous controller methods so FastAPI runs DuckDB and password
-work off the event loop. The services and repositories expose warehouse and
-account operations directly. They do not implement Lattice Pi’s generic async
-service and tenant lookup interfaces. See [security scope](SECURITY-REVIEW.md)
-for the controls that apply to this single-coordinator deployment.
-
-Use `make run` with the credentials described below. `make test` discovers the
-suite in `tests/`. `make check` adds a seeded simulation, and `make adversarial`
-runs the suite, recovery stress test and all 100 seeds. See
-[local Swagger instructions](OPERATIONS.md#testing-through-local-swagger)
-for the paired operator interface.
-
-Run the server with `make run` or `uv run --locked python main.py`.
-Import `Application` from `app`, `Warehouse` from `services.warehouse`,
-`PRODUCTS` from `constants.warehouse.product`, `Accounts` from `services.accounts`,
-`Access` from `middlewares.access` and tracing helpers from `utilities.tracing`.
-Regenerate the design note with `uv run --with reportlab python -m scripts.design_note design-note.pdf`.
-Use [the deployment procedure](OPERATIONS.md) to
-install the complete package tree in the supervised service directory.
-
-### Testing individual layers
-
-Each test module contains one test class. The folder under `tests/` matches
-the source package. For example, `controllers/api/v1/releases.py` defines
-several controllers. The tests for `RefreshController` live in
-`tests/controllers/api/v1/test_refresh_controller.py`. Cross-layer regression
-tests live with the layer whose behavior they exercise.
-
-From the repository root, run a class or discover a package with the project
-root as the import root.
-
-```sh
-uv run --locked python -m unittest -v tests.controllers.api.v1.test_refresh_controller.RefreshControllerTests
-uv run --locked python -m unittest discover -s tests/orchestrator/api/v1 -t .
-uv run --locked python -m unittest discover -s tests/repositories -t .
-```
-
-A refresh moves from `Refresh` to `RefreshInput` to `RefreshCommand`.
-The repository persists a `ReplayKey` for keyed writes. The controller uses
-`RefreshResult.replayed` for the response header and sends only release
-data in the envelope. Operations without inputs do not require empty DTOs.
-Warehouse entities retain their domain models.
+[Design note](design-note.pdf) · [Product registry](constants/warehouse/product.py) · [Behavior specifications](openspec/specs/)
 
 ## Run the demo
 
-From the project directory, with [uv](https://docs.astral.sh/uv/) and Python 3.11
-to 3.14 available:
+Use Python 3.11–3.14 and [uv](https://docs.astral.sh/uv/) from the repository root. The small demo
+runs locally without a server or external database. Initial setup may download dependencies and the
+DuckDB TPC-H extension.
 
 ```sh
-uv run --locked python -m scripts.demo
+uv sync --locked
+uv run --locked python -m scripts.demo --db .demo/quickstart.duckdb --scale 0.01
 ```
 
-The first run installs pinned DuckDB and its matching TPC-H extension, generates
-SF1 locally, and publishes all four products. It stages a Sales candidate,
-publishes a competing shared-model refresh, rejects the stale candidate, and
-rebuilds Sales and Reporting on the new release. Then it prunes what neither the
-active release nor a reader uses. Look for `REJECTED` and `RECOVERED` and
-compare the release IDs on the `BASE`, `UPSTREAM RELEASE`, and `PINNED` lines.
-Sales and Fulfillment print monotonic timestamps so their execution overlap is
-visible.
+The [demo](scripts/demo.py) deliberately races two publications. Read the log in this order.
 
-The database defaults to `.demo/warehouse.duckdb`. Rerunning uses the existing
-source snapshot and stages new artifact versions. Use `--db PATH` for a separate
-database and `--scale 0.01` for a quicker run. Use a new path when changing
-scale. At SF1, allow 1 GB of disk space and about 4 GB of memory, which the
-process keeps until it exits. Initial dependency and extension installation can
-require network access.
+| Output | What to check |
+| --- | --- |
+| `BASE` | A reader pins the starting release. Note its ID. |
+| `UPSTREAM RELEASE` | A shared-model refresh publishes while a Sales candidate still references the base. |
+| `REJECTED` | The older candidate passed its data checks but lost the publication race. |
+| `RECOVERED` | Sales and Reporting rebuild against the new inputs and publish successfully. |
+| `PINNED` | The original reader still reports the `BASE` ID after cleanup. |
+
+The default demo uses `.demo/warehouse.duckdb` at scale factor 1. Allow at least 3 GB of free disk
+space for source tables, record metadata, staged products and checkpoints, plus about 4 GB of memory.
+Reusing a path reuses its snapshot. Choose a new file when changing scale, and give the server a
+separate file if it runs alongside the demo.
+
+## Database canvas
+
+Alpha's combined model links five feature canvases in Rela. The 24 logical tables have 243 columns
+and 26 relationships. The two SQLite foreign keys enforce account relationships. Other lines show
+source joins, product inputs and references stored in JSON. Physical artifact counts change as
+Alpha builds and retires versions.
+
+[![Alpha’s linked database canvas in Rela with all 24 tables and 26 relationships](docs/alpha-db-combined-dark.jpg)](docs/alpha-db-combined-dark.jpg)
+
+[Full-size combined canvas](docs/alpha-db-combined-dark.jpg) · [Browse all five features](docs/alpha-canvases.md#database-views)
+
+Select a feature in the first column to open its full-resolution screenshot.
+
+| Feature | Contents | How to read the links |
+| --- | --- | --- |
+| [TPC-H sources](docs/alpha-db-sources-dark.jpg) | Eight DuckDB source tables | Sales joins order lines to orders, customers, nations and regions. |
+| [Publication](docs/alpha-db-publication-dark.jpg) | `source_snapshot`, `verified_artifact`, `release`, `active_release`, `refresh_replay` | Slot 1 identifies the active release. Its manifest maps each product to a verified table. Replay records retain the original release ID and manifest. |
+| [Data products](docs/alpha-db-products-dark.jpg) | Four families of immutable artifacts | Each verification record captures the source, contract, input artifact IDs and checks. A candidate exists in memory until publication. |
+| [Accounts](docs/alpha-db-accounts-dark.jpg) | SQLite `user_type_lk`, `users`, `sessions`, `revoked` in `<db>.auth.sqlite3` | Users reference a role. Sessions reference a user and are deleted with that user. External token revocations expire separately. |
+| [Optional controls](docs/alpha-db-controls-dark.jpg) | PostgreSQL `public.alpha_audit`, MongoDB `blacklist`, Redis quota counters | These support audit, blocking and shared rate limits. The demo needs none of them. |
+
+The [record migration](migrations/records.py) defines `urn`, `created_at`, `updated_at`, `is_deleted`
+and `metadata`. The product API exposes the business columns. See the [catalog repository](repositories/warehouse/catalog.py)
+for the representation of releases and [models](models/) for the objects used in Python.
+
+## API canvas
+
+The **Alpha API** collection groups ten requests under Accounts and Warehouse. Rela displays eight
+requests per map page. The second page below shows how a reader checks the active release and an
+operator publishes a new one.
+
+[![Alpha API in Rela with both request folders and the GET release and POST refresh nodes](docs/alpha-api-releases-dark.jpg)](docs/alpha-api-releases-dark.jpg)
+
+**Combined map** · [Requests 1–8](docs/alpha-api-map-dark.jpg) · [Requests 9–10](docs/alpha-api-releases-dark.jpg)
+
+**Feature maps** · [Accounts](docs/alpha-api-accounts-dark.jpg) · [Warehouse](docs/alpha-api-warehouse-dark.jpg) · [Request editor](docs/alpha-api-request-dark.jpg)
+
+Every operation requires `X-Reference-ID` and `X-Device-Fingerprint`, including health and login.
+Protected calls also require `Authorization: Bearer <token>`. Operators have reader access.
+Paths are relative to the server root. The `v1` directory in the source adds no URL prefix.
+
+| Method and path | Minimum access | Successful result in `data` |
+| --- | --- | --- |
+| `GET /health` | Public | Catalog check returning `{"status":"ok"}` |
+| `GET /products` | Reader | Declared owners, dependencies and grains by product name |
+| `GET /release` | Reader | Active release `id` and its `artifacts` map |
+| `GET /products/{name}` | Reader | `product`, `release`, `artifact`, `rows` and up to three ordered rows in `sample` |
+| `POST /refresh` | Operator | Rebuild the requested `products` and their consumers. Return the new release ID and complete manifest. |
+| `POST /auth/login` | Public | Exchange `username` and `password` for `access_token`, `token_type` and `expires_in` in seconds |
+| `GET /auth/me` | Reader | Role and username, with a null username for service credentials |
+| `POST /auth/logout` | Reader | Return `{"status":"signed out"}` after ending a session or revoking an external token. Service tokens cannot log out. |
+| `POST /auth/users` | Operator | Create a user from `username`, `password` and optional `role`. Returns username and role with HTTP 201. |
+| `DELETE /auth/users/{username}` | Operator | Return `{"removed":"<username>"}` and invalidate that user's local sessions. Operators cannot remove themselves. |
+
+Other successes return HTTP 200. Decimal values are strings. A product count and its sample share one
+pinned release. Two separate HTTP requests may see different releases. Compare their release IDs or
+use one [Python reader](#use-it-from-python) when several reads must agree.
+
+The [operation definitions](constants/api/definition/) together with the [request](dtos/request/)
+and [response](dtos/response/) schemas specify the wire format.
 
 ## Run the server
 
-**Migration:** `WAREHOUSE_TOKEN` is required even for localhost and now
-grants read access only. Set a different `WAREHOUSE_OPERATOR_TOKEN` to
-bootstrap accounts and run refreshes. Use a secret manager in production.
-For a local run, generate fresh credentials in the current shell and keep
-that shell available for authenticated calls.
+After `uv sync --locked`, run these examples **in the same shell**. Use a local development shell
+with OpenSSL and curl. Generate separate reader and operator tokens and issue a device credential
+before starting Alpha. These temporary values are for this local run.
 
 ```sh
 export WAREHOUSE_TOKEN="$(openssl rand -hex 32)"
 export WAREHOUSE_OPERATOR_TOKEN="$(openssl rand -hex 32)"
-uv run --locked python main.py
+export ALPHA_DEVICE_HMAC_KEY="$(openssl rand -hex 32)"
+device="$(.venv/bin/python -m utilities.hmac)"
+
+base=http://127.0.0.1:8011
+.venv/bin/python main.py --host 127.0.0.1 --port 8011 --db .demo/api.duckdb --scale 0.01 &
+alpha_pid=$!
 ```
 
-This starts the coordinator as an HTTP server on `127.0.0.1:8000`, so other
-programs query the warehouse without opening the DuckDB file. It takes the same
-`--db` and `--scale` options as the demo, plus `--host` and `--port`, and
-publishes a first release if the database has none. Interactive docs are at
-`/docs`.
+Wait for Uvicorn to announce that it is listening. On a new database, startup publishes the first
+release before serving requests. With no flags, `make run` uses `127.0.0.1:8000`,
+`.demo/warehouse.duckdb` and scale factor 1.
 
-### Response contract
+### Check health and read a report
 
-All ten JSON operations use the Lattice response envelope. Client code
-should read the previous payload from `data`, including `data.access_token`
-for login and `data.id` for releases. On errors, use the HTTP status,
-`responseKey` and `responseMessage`. A successful health check looks like this.
+Pass headers to curl over standard input to keep their values out of the command arguments.
+
+```sh
+curl -fsS "$base/health" -H @- <<EOF
+X-Reference-ID: demo.health
+X-Device-Fingerprint: $device
+EOF
+
+curl -fsS "$base/products/monthly_commercial_summary" -H @- <<EOF
+X-Reference-ID: demo.report
+X-Device-Fingerprint: $device
+Authorization: Bearer $WAREHOUSE_TOKEN
+EOF
+```
+
+All ten operations wrap their result in the same envelope. For the health request, expect a response
+like this, with a new transaction ID and timestamp.
 
 ```json
 {
   "transactionUrn": "516b4643f8164b17b3d4a0a5db8a1cb6",
-  "referenceUrn": "516b4643f8164b17b3d4a0a5db8a1cb6",
+  "referenceUrn": "demo.health",
   "status": "SUCCESS",
   "responseMessage": "Service is healthy",
   "responseKey": "HEALTH_SUCCESS",
@@ -169,260 +195,230 @@ for login and `data.id` for releases. On errors, use the HTTP status,
 }
 ```
 
-Every HTTP API request, including health checks and login where applicable,
-must send one `X-Reference-ID`. Use 1–128 ASCII letters, digits or characters
-from `._:-`. A missing, duplicate or invalid reference returns HTTP 400.
-The server generates a transaction identifier for each attempt and returns it
-in `X-Transaction-ID` and `X-Transaction-URN`. Both `X-Reference-ID` and
-`X-Reference-URN` echo the validated client reference. Rejected references
-produce empty reference headers.
+Read `data.access_token` after login and `data.id` after publication. On failure, inspect the HTTP
+status, `responseKey`, `responseMessage` and `errors`. Failed envelopes have `status: FAILED` and
+an empty `data` object.
 
-Send exactly one `X-Device-Fingerprint` on every HTTP request, including health
-checks and login. Use a server-issued `v1.<32 lowercase hex ID>.<64 lowercase hex HMAC>`.
-This credential can be reused until key rotation. It proves issuance only.
-It cannot attest physical hardware or replace user authentication.
+### Refresh Sales and retry the same request
 
-For local testing, set the following in the server shell before startup.
-Provision each client separately and share only its issued credential.
+[Preview the JSON request and saved response in Rela](docs/alpha-canvases.md#refresh-request-and-response).
+The following command sends two requests to your local server with the same key.
 
 ```sh
-export ALPHA_DEVICE_HMAC_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-device="$(.venv/bin/python -m utilities.hmac)"
+key="$(openssl rand -hex 16)"
+for attempt in 1 2; do
+  curl -isS "$base/refresh" -H @- --data '{"products":["daily_region_sales"]}' <<EOF
+X-Reference-ID: demo.sales.$attempt
+X-Device-Fingerprint: $device
+Authorization: Bearer $WAREHOUSE_OPERATOR_TOKEN
+Content-Type: application/json
+Idempotency-Key: $key
+EOF
+done
 ```
 
-Production requires a private 32-byte signing key encoded as 64 hex characters.
-Keep it stable across workers and separate from other apps. Without configuration,
-development uses a process-local key unsuitable for separate clients.
-The local Alpha supervisor provisions the paired Swagger proxy automatically.
+Compare `data.id` in both responses. The first request waits for publication and returns
+`Idempotency-Replayed: false`. The second returns the same release with `Idempotency-Replayed: true`.
+Each attempt has its own transaction ID and echoes its client reference.
 
-`request.state.request_context` starts as `PreRequestContext`. After authentication,
-`PostRequestContext` adds trusted user fields. Logs use `urn`, `reference_urn`,
-`user_urn`, `user_type_code` and `tenant_urn`. Fields ending in `_id` stay
-out of log bindings.
-Alpha uses the verified role as `user_type_code` and sets `tenant_urn` to the
-authenticated `user_urn`.
-Service accounts can have null IDs. Both DTOs and logs use worker-specific
-`hmac-…` digests for the device ID and optional retry key.
-These digests cannot be used as device credentials.
-Use the transaction URN for tracing. Keep secrets out of reference IDs.
+- **Retry a lost response** with the same operator, key and product set for up to 24 hours, including
+  after a restart. Product order and duplicates do not affect the set. A replay skips pruning, building
+  and publishing. Its manifest can outlive the physical artifacts.
+- **Start a new refresh** with a new key. The key is optional and accepts 1–255 characters from
+  `A–Z`, `a–z`, `0–9` and `:._~+/=-`. A rolled-back write leaves the key available for another attempt.
+- **Handle contention** by checking the response key on HTTP 409. Explicit, non-overlapping product
+  sets can build together in a batch of two. An empty set needs exclusive access. After a second build
+  joins, both must finish before the next batch. Sales and Fulfillment can each rebuild Reporting, so
+  publication still checks the base release. For `REFRESH_BUSY` or `IDEMPOTENCY_IN_PROGRESS`, wait
+  and retry with the same key and body. For `RELEASE_CHANGED`, retry with that key and body against
+  the winning release. For `IDEMPOTENCY_PAYLOAD_MISMATCH`, restore the original product set or use
+  a new key for a different refresh.
 
-Only `Idempotency-Key` is recognized for retries. This optional header accepts
-1–255 characters from `A-Z a-z 0-9 : . _ ~ + / = -` without spaces.
+The warehouse owns the admission lock. The first request in a batch prunes unused artifacts before
+either build starts. Set client timeouts to cover verification and publication of a full rebuild.
 
-For `POST /refresh`, send a unique key for each intended refresh. Retry with
-the same key and product set for up to 24 hours. The same operator gets the
-original release ID and manifest even after a restart or later publication.
-A replay does not prune artifacts, spend build budget or change the active
-release. A historical manifest does not pin old artifacts. Use a new key to
-intentionally rebuild, or omit the header for the original behavior.
-
-Keyed successes return `Idempotency-Replayed: false` on the first write and
-`true` on retries. Each attempt gets fresh transaction and reference context.
-An overlapping write or changed payload returns HTTP 409. Retry an in-progress
-request with the same key. Failed writes that roll back leave the key available.
-
-The paired Swagger client supplies a fresh reference automatically.
-Failed requests return `FAILED` and an empty data object. Application
-exceptions live in `exceptions/app/`. Controllers map them to HTTP through
-`exceptions/http/`. See [upgrade steps](OPERATIONS.md#record-and-response-migration).
-
-| Request | Result in data |
-| --- | --- |
-| `GET /health` | Public liveness only, `{"status":"ok"}` |
-| `GET /release` | Active release and its artifact per product |
-| `GET /products` | Declared products with owner, dependencies, and grain |
-| `GET /products/{name}` | Row count and three sample rows from one pinned release |
-| `POST /refresh` with `{"products": [...]}` as `application/json` | Rebuilds those products and their consumers, then publishes |
-
-Decimal values are returned as strings. One refresh runs at a time. Another that
-arrives meanwhile gets 409 at once, so pause before retrying. A refresh is
-answered when its build ends, about 8 s at SF1 on an idle machine, so give
-clients a longer timeout than that. After a deploy that adds or changes a
-product, send a refresh. Until then the server keeps serving the release it has,
-and answers 404 for a product that release does not hold.
-
-### Accounts and permissions
-
-Only `GET /health` and `POST /auth/login` are public. Send
-`Authorization: Bearer <token>` on every other request, including requests
-for the documentation and schema. Use an HTTP client that can supply the
-header when opening `/docs`. Never put a token in the URL.
-
-| Request | Required access | Result |
-| --- | --- | --- |
-| `POST /auth/users` | Operator | Creates a user and returns their username and role (201) |
-| `POST /auth/login` | Username and password | Returns `access_token`, `token_type` and `expires_in` in seconds |
-| `GET /auth/me` | Any bearer | Returns the role and username (null for a service token) |
-| `POST /auth/logout` | User session | Invalidates the current session |
-| `DELETE /auth/users/{username}` | Operator | Removes another user and invalidates all their sessions |
-
-Send JSON with `username` and `password` for both creation and login. For
-creation, optionally add `role` (`reader` by default or `operator`). Use
-3–64 lowercase ASCII letters, digits, dots, underscores or hyphens for a
-username, starting with a letter or digit. Use 12–128 characters for a
-password. Supply the following shape with a fresh secret via a trusted
-client. Do not use the placeholder as a password.
-
-```json
-{"username":"sales.reader","password":"<generated secret>","role":"reader"}
-```
-
-Readers can fetch warehouse data. Only operators can refresh it and
-manage users. Missing or invalid credentials return 401. Insufficient
-permissions return 403. Service tokens are configured at startup. Rotate
-them by changing the environment and restarting the server. Removing the
-operator environment token does not disable previously created operators.
-
-User sessions last eight hours and survive restarts. Alpha stores salted
-scrypt password verifiers and session digests in `<db>.auth.sqlite3`.
-Keep the directory private, protect this file separately from the DuckDB
-snapshot and include it in offline backups. Restoring an older account
-store can restore deleted users or revoked sessions. Clear restored
-sessions and reconcile users before bringing the service back online.
-
-### Request limits
-
-Send JSON bodies up to 8 KiB within 10 seconds. Refresh accepts up to 32
-names of at most 64 characters each. The single worker allows 64 concurrent
-connections/tasks. Rolling one-minute budgets are shared across callers.
-They allow 300 authenticated requests, 120 public health checks, 60 failed
-bearer checks, 360 session lookups, 10 login attempts and 10 refresh
-builds. At most two password computations run at once. Honor `Retry-After`
-on 429 responses. See [deployment controls](SECURITY-REVIEW.md) before
-routing external traffic.
-
-### Operation
-
-Run the server under a supervisor that restarts it after any abnormal exit and
-kills it when a stop takes too long. Let the supervisor start Python itself,
-because a kill that reaches only `uv run` leaves the server running with the
-file locked:
+Stop the example server from the shell that started it.
 
 ```sh
-uv sync --locked
-.venv/bin/python main.py
+kill -TERM "$alpha_pid"
+wait "$alpha_pid"
+unset WAREHOUSE_TOKEN WAREHOUSE_OPERATOR_TOKEN ALPHA_DEVICE_HMAC_KEY device key alpha_pid base
 ```
-
-Use `/health` as the liveness check. It answers only once the first release is
-published, so give a first start that long.
-
-- `SIGTERM` or Ctrl-C finishes the requests in progress and exits with status 0.
-  A later Ctrl-C can cut a refresh short: its client gets an error, although the
-  new release may still publish. Further signals have no effect. Before the
-  server accepts requests, `SIGTERM` ends it at once, and the next start builds
-  again. In a container, that takes an init process, which `docker run --init`
-  adds.
-- It prunes before the first build and before each refresh, so the database
-  stops growing after the first few.
-- On a full disk it keeps serving the last release, and can restart there.
-  Refreshes fail, and usually end the process, until there is space again.
-- A refresh that fails can keep the space it wrote until a later one rebuilds
-  `line_financials` or the server restarts, so restart a server whose refreshes
-  keep failing.
-- To back up, copy the database file after the server has stopped, or after
-  `close()`, together with the `.wal` file beside it if there is one. After an
-  abnormal exit, the newest releases can be in that file alone. Before
-  restoring, delete the `.wal` file left beside the database, or DuckDB replays
-  it over the copy.
 
 ## Use it from Python
 
-`Warehouse.reader()` is the supported consumer interface. Each call opens a
-session that pins a release and exposes product counts and sample rows.
-`scripts/demo.py` is a complete example. The SQL in `constants/warehouse/product.py` is trusted: it runs as
-written.
+Run this example with the project interpreter (`.venv/bin/python`). The reader acquired before the
+refresh keeps its original view. A reader acquired after publication sees the new release.
 
-- **Ownership.** A `Warehouse` holds its database file until `close()`. A second
-  process on the same file, the demo or a server included, fails at start.
-  Create one `Warehouse` per database, and call `close()` after every other
-  thread has finished with it, but never after an interrupt. While it runs, do
-  not open the file any other way in that process, not even to copy it: closing
-  that handle releases DuckDB's lock, and a second process gets in.
-- **Pruning.** `prune()` drops every artifact version that neither the active
-  release nor a live reader holds. Call it between builds: a build that it
-  overtakes fails, and a candidate is refused publication. Freed space is
-  reused, and the file may not shrink.
-- **Events.** Builds, publications, and prunes go to the `warehouse` logger.
-  The service binds a request URN in [ILayer](abstractions/abstraction.py).
-  Nested calls and worker threads inherit it. Search the private service log
-  for the value of `X-Transaction-URN` or `X-Request-ID` to see parent steps,
-  start and completion events, elapsed time and error types.
-- **Failures.** When anything stops a commit or a rollback, Ctrl-C included, the
-  process exits with status 70 and the next start recovers, so run a long-lived
-  coordinator under something that restarts it. End the process after any other
-  interrupt too, without `close()`, which may then never return, so keep it out
-  of a `finally`. `active()` tells whether an interrupted publication took
-  effect.
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-## Run the API simulation
+from services.warehouse import Warehouse
 
-From the Alpha project directory, run with Make and uv.
+with TemporaryDirectory() as root:
+    warehouse = Warehouse(Path(root) / "warehouse.duckdb", scale=0.01)
+    base = warehouse.publish(warehouse.build(warehouse.active(), ()))
+    reader = warehouse.reader()
 
-```sh
-make simulation
-SIMULATION_SEED=42 make simulation
+    candidate = warehouse.build(base, ("daily_region_sales",))
+    current = warehouse.publish(candidate)
+
+    assert reader.release.id == base.id
+    assert warehouse.reader().release.id == current.id
+    print(reader.count("monthly_commercial_summary"))
+    warehouse.close()
 ```
 
-The first command picks a seed and prints a replay command. The second
-repeats a specific sequence of refresh targets. Release and artifact IDs
-are unique to each run. To use an environment with the locked development
-dependencies already installed, run `make simulation PYTHON=.venv/bin/python`.
+Use one `Warehouse` per file and access it through that owner alone. Close it after all work and
+worker threads finish normally. An interrupted operation can leave work running. End the process
+after an interrupt and let the next start recover. Keep `close()` out of unconditional cleanup.
 
-The simulation calls all ten API operations in process against a temporary
-SF0.01 DuckDB file. It needs no running server or Meridian checkout. First use
-may download the TPC-H extension. The demo database is untouched. The simulation advances a test clock so
-the 27 refreshes can run without sleeping. The stress test uses real time.
+## Operations and recovery
 
-The 102 requests cover account creation, login, identity, permission denial,
-logout, revocation, account deletion, invalid inputs, the first refresh after
-a contract upgrade, repeated and duplicate targets, empty lists and 20 generated
-refreshes. Each successful refresh checks exactly which products changed,
-then reads the active release and monthly report back. The run stops on
-the first failed check and exits nonzero on failure or uncovered operations.
+- **Startup and shutdown.** Point a supervisor directly at `.venv/bin/python main.py` with a single
+  worker. Allow time for first publication. `SIGTERM` or Ctrl-C drains requests. A second interrupt
+  can cut off a response even if publication succeeds. Check the active release or retry with the
+  original key. A commit or rollback failure exits with status 70 and requires a restart.
+- **Retention.** The server runs `prune()` before the initial build and before each batch of refreshes.
+  It keeps versions used by the active release or pinned by live readers, even across multiple
+  refreshes. Pending candidates have no such protection. When using Python directly, prune between
+  builds. DuckDB can reuse freed space without shrinking the file. After a contract change, run a
+  refresh to publish compatible products.
+- **Backups.** Stop the owner before copying the DuckDB file and any matching `.wal`. Back up the
+  SQLite account store separately. Follow the [restore procedure](OPERATIONS.md#backup-and-recovery)
+  to avoid mixing snapshots and logs. Clear restored sessions and reconcile accounts before reopening.
+- **Tracing.** Search the private service log for `X-Transaction-URN`. The server returns the same
+  identifier in `X-Request-ID` and `X-Transaction-ID`. `X-Reference-ID` and `X-Reference-URN` echo the
+  valid client reference. Use a distinct reference for each attempt so retries are easy to trace.
 
-## Run the adversarial tests
+See [Alpha operations](OPERATIONS.md) for installation, monitoring, credential rotation and recovery.
+
+## Repository structure
+
+A refresh enters the middleware chain, then moves through the controller, orchestrator, services
+and repositories. On the way back, the controller extracts the replay flag for the HTTP header and
+returns the release in the response body. Middleware adds correlation headers and records the outcome.
+
+| Location | Responsibility |
+| --- | --- |
+| [main.py](main.py), [startup.py](startup.py), [app.py](app.py) | Parse runtime settings, open the warehouse, bootstrap a release and assemble the FastAPI application |
+| [configurations](configurations/), [constants](constants/) | Validate settings and hold policy values, operation declarations and trusted warehouse SQL |
+| [abstractions](abstractions/), [decorators](decorators/) | Define shared interfaces, route metadata, access policy and timing |
+| [middlewares](middlewares/) | Check transport, headers, credentials and budgets. Bind request context, trace calls and finalize responses. |
+| [controllers/api/v1](controllers/api/v1/), [orchestrator/api/v1](orchestrator/api/v1/) | Translate HTTP inputs and outputs, then coordinate the services needed for each use case |
+| [dependencies](dependencies/), [factories](factories/) | Resolve collaborators in the correct scope. Keep warehouse ownership and admission limits shared across requests. |
+| [dtos](dtos/) | Define the request, middleware, orchestrator, service, repository and response contracts |
+| [services](services/) | Enforce account and release rules, plan builds and evaluate [verification results](services/verification.py) |
+| [repositories](repositories/), [models](models/), [migrations](migrations/) | Map entities to storage, execute queries, own transactions and evolve persistent records |
+| [utilities](utilities/), [exceptions](exceptions/) | Provide tracing, signing, scheduling helpers and separate application failures from HTTP errors |
+| [scripts](scripts/), [tests](tests/), [workflows](.github/workflows/) | Run the demo, local tools, simulations, regression suite and scheduled checks |
+| [docs](docs/), [openspec](openspec/) | Document the canvases, development rules, required behavior and change history |
+| [Makefile](Makefile), [pyproject.toml](pyproject.toml), [uv.lock](uv.lock) | Define repeatable commands, supported Python versions and locked dependencies |
+
+For a concrete path through the code, follow [RefreshController](controllers/api/v1/releases.py),
+[the release orchestrators](orchestrator/api/v1/releases.py), [ReleaseService](services/releases.py)
+and [the warehouse repositories](repositories/warehouse/). The [file index](docs/rules.md#file-reference)
+describes individual modules.
+
+## Security and access
+
+### Credentials and request policy
+
+- **Service access.** `WAREHOUSE_TOKEN` is required even on loopback and grants read access.
+  A separate `WAREHOUSE_OPERATOR_TOKEN` enables initial user management and refreshes. Rotate
+  service tokens by changing the environment and restarting. Named operators remain independent.
+- **Accounts.** Usernames are 3–64 lowercase ASCII letters, digits, dots, underscores or hyphens
+  and must start with a letter or digit. Passwords are 12–128 characters. The default role is
+  `reader`. The other role is `operator`. SQLite holds salted scrypt verifiers and session digests.
+  User sessions last eight hours and survive restarts.
+- **Request identity.** Send one `X-Reference-ID` matching `[A-Za-z0-9:._-]{1,128}` and one signed
+  `X-Device-Fingerprint`. Issue a credential for each client and keep `ALPHA_DEVICE_HMAC_KEY` private.
+  A signature proves issuance only. It provides no hardware attestation or user identity.
+- **Deployment.** Production requires a stable device signing key encoded as 64 hex characters.
+  Set `WAREHOUSE_TLS_CERT` and `WAREHOUSE_TLS_KEY` for production or any non-loopback listener.
+  `WAREHOUSE_ENV=production` disables `/docs`, `/redoc` and `/openapi.json`. In development they
+  require authentication and both request headers. See [local Swagger](OPERATIONS.md#testing-through-local-swagger)
+  before using the paired operator proxy, which acts on the running warehouse.
+
+Use the [origin access policy](OPERATIONS.md#origin-access-policy) for allowed and denied networks
+and blocked users. The [extended controls](OPERATIONS.md#extended-origin-controls) cover signed reader
+tokens, encrypted request bodies, shared counters, blocklists and audit storage. Review
+[the security boundaries](SECURITY-REVIEW.md) before exposing an origin. All ten operations currently
+disable agent access.
+
+### Limits and troubleshooting
+
+JSON bodies have an 8 KiB limit and a 10-second read deadline. A refresh accepts up to 32 names of
+at most 64 characters each. The worker allows 64 concurrent connections or tasks and at most two
+password computations at a time.
+
+The rolling one-minute limits allow 300 authenticated calls, 120 health checks, 60 failed bearer
+checks, 360 credential lookups and 10 login attempts. Each app admits up to 10 refresh builds per
+minute, including builds that fail or become stale. Successful replays skip that budget. Named accounts
+also have a 100-request limit per user and a shared 100-request limit per peer.
+
+| HTTP status | What to check |
+| --- | --- |
+| 400, 408, 413, 422 | Verify the two required headers, body read time, size and request schema. |
+| 401, 403 | Check bearer validity, role and origin policy. |
+| 404 | Check the user or look for the product in both the declared catalog and the published release. |
+| 409 | Check for refresh conflicts, a duplicate username or an attempt to remove your own account. |
+| 429 | Honor `Retry-After` before sending another request. |
+| 500 | For `REFRESH_FAILED`, trace the transaction URN and check verification logs and available disk space. The previous release stays active. |
+| 503 | Check for a missing active release or unavailable configured security service. |
+
+## Engineering rules
+
+The [engineering guide](docs/rules.md) is the full review checklist. These rules keep changes compatible
+with existing readers and clients.
+
+1. **Declare operations once.** Define method, path, schemas, status and access in
+   [APIDefinition](constants/api/definition/). Place `@api(APIDefinition.OPERATION)` immediately
+   above `@timer("controller")` on `handle`. Derive routing, OpenAPI and authorization from that definition.
+2. **Keep the layer boundaries.** Controllers own HTTP. Orchestrators coordinate use cases.
+   Services enforce business rules. Repositories own database calls and transactions through injected
+   models. Use typed DTOs at each boundary. For example, a refresh passes from `Refresh` to
+   `RefreshInput` to `RefreshCommand`.
+3. **Register dependencies.** Follow the [factory chain](docs/rules.md#required-dependency-and-factory-chain).
+   Register a new model with the model enum and `ModelFactory`, then bind the repository through
+   `RepositoryFactory`. Preserve FastAPI's nested dependency graph, request cache and dependency
+   overrides. Test cleanup on success and failure. Retain each package's `abstraction.py`, explicit
+   exports and parent interface.
+4. **Preserve release guarantees.** Alpha executes the trusted SQL in
+   `constants/warehouse/definitions.py` as written. Update the build and independent reference query together.
+   Test stale candidates, downstream rebuilds, pinned reads, failure recovery and safe retries.
+5. **Protect request context.** Derive identity from verified credentials. Keep secrets, raw device
+   credentials, retry keys, full bodies and internal ID fields out of logs. Propagate the transaction
+   URN through workers and clear request state on every exit path.
+6. **Keep code and specifications aligned.** Mirror source packages in `tests/`, use one test class
+   per class-based test module and update affected [OpenSpec scenarios](openspec/specs/) and change
+   records for multi-file changes. Follow the [import order](docs/rules.md#python-import-order) and
+   [verification checklist](docs/rules.md#verification-and-review).
+
+### Run the checks
+
+| Command | Scope |
+| --- | --- |
+| `make check-imports` / `make sort-imports` | Inspect import order or apply the repository's ordering rules |
+| `make test` | Run the regression suite against isolated databases |
+| `make coverage` | Run the suite and recovery stress tests. Require 90% statement coverage across application code, scripts and migrations. |
+| `SIMULATION_SEED=42 make simulation` | Exercise all ten API operations in process with a repeatable refresh sequence |
+| `make check` | Check imports, run the tests and run one simulation |
+| `make adversarial` | Run import checks, the suite, concurrent recovery stress and 100 simulations using seeds 1–100 |
+
+The [simulation](scripts/simulation.py) makes 102 requests against a temporary SF0.01 warehouse,
+including 27 successful refreshes. It checks which artifacts changed, reads back the published
+release and fails if an operation was missed. Omit the seed to generate a new sequence.
+The [adversarial runner](scripts/adversarial.py) writes logs and `results.csv` under
+`.demo/adversarial-*/`. The server process tests require permission to bind a temporary loopback port.
+
+Run a single layer or the recovery stress test when diagnosing a failure.
 
 ```sh
-make adversarial
-```
-
-This opt-in command runs the repository tests, a concurrent failure and
-recovery test, then 100 isolated simulations with seeds 1 through 100.
-Allow several minutes. Up to four simulations run at once. The server
-process test needs permission to bind a temporary loopback port.
-
-The stress test pauses a build before publication, checks 40 reads,
-40 conflicting refreshes and 40 invalid requests, then forces the build
-to fail. It verifies recovery, checks 160 more reads across five refreshes
-and reopens the database to confirm the last release persisted.
-
-Each invocation prints its own ignored `.demo/adversarial-*/` directory.
-It contains `suite.log`, `stress.log`, `results.csv` and a numbered log per
-seed. A failed stage, timeout, incomplete run, repeated sequence or missing
-product subset makes the command exit nonzero. To investigate, rerun a
-specific seed or the stress test alone.
-
-```sh
-SIMULATION_SEED=42 make simulation
+uv run --locked python -m unittest discover -s tests/repositories -t .
 uv run --locked python -m unittest -v scripts.stress
 ```
 
-See the [security review](SECURITY-REVIEW.md) before exposing the local
-server through a proxy or tunnel.
-
-## Run the tests
-
-```sh
-uv run --locked python -m unittest -v
-```
-
-Tests generate SF0.01 in isolated temporary databases. They cover competing
-publishers and concurrent readers, stale or missing artifacts, changed product
-definitions, schema and grain faults, pruning, and an independent Python check
-of the monthly totals. They also exercise DuckDB memory exhaustion, failed
-commits, and abrupt process exit on both sides of the publication commit, and
-run the demo and the server as programs.
-
-[Design note](design-note.pdf) · [OpenSpec requirements](openspec/specs/)
-
-[Operations and recovery](OPERATIONS.md)
+[Continuous integration](.github/workflows/test.yml) runs tests and a simulation on Python 3.11 and
+3.14. The [nightly workflow](.github/workflows/adversarial.yml) runs the longer adversarial checks.
