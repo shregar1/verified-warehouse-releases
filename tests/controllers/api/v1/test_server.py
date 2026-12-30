@@ -1,3 +1,20 @@
+"""Test server behavior.
+
+Run these cases with python -m unittest tests.controllers.api.v1.test_server.
+
+Class:
+    ServerTests: Exercise server behavior.
+
+Method:
+    None.
+
+Var:
+    HERE (Any): Project root used to launch child processes.
+
+Example:
+    None.
+"""
+
 import io
 import main
 import os
@@ -27,7 +44,42 @@ HERE = Path(__file__).resolve().parents[4]
 
 
 class ServerTests(IV1ControllerTest, unittest.TestCase):
+    """Exercise server behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        setUp() (None): Prepare isolated fixtures for each test.
+        test_serves_nothing_before_the_first_release_then_reads_and_refreshes() (None): Verify that serves nothing before the first release then reads and refreshes.
+        test_rejects_unknown_products() (None): Verify that rejects unknown products.
+        test_refreshes_keep_at_most_the_release_they_replace() (None): Verify that refreshes keep at most the release they replace.
+        test_overlapping_refresh_is_rejected_before_it_builds() (None): Verify that overlapping refresh is rejected before it builds.
+        test_token_guards_everything_but_health() (None): Verify that token guards everything but health.
+        test_refuses_to_listen_without_a_token() (None): Verify that refuses to listen without a token.
+        test_graceful_shutdown_checkpoints_without_closing_the_owner() (None): Verify that graceful shutdown checkpoints without closing the owner.
+        test_process_publishes_serves_and_stops_on_sigterm() (None): Verify that process publishes serves and stops on sigterm.
+        run_main(token, serve) (None): Run main() on the test's own warehouse, with serve(app) in place of a listening server.
+        test_sigterm_ends_start_up_at_once_and_serving_in_order() (None): Verify that sigterm ends start up at once and serving in order.
+        test_first_build_that_fails_ends_the_start() (None): Verify that first build that fails ends the start.
+        test_main_requires_the_token_and_writes_nothing_when_a_release_exists() (None): Verify that main requires the token and writes nothing when a release exists.
+
+    Example:
+        None.
+    """
+
     def setUp(self):
+        """Prepare isolated fixtures for each test.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.path = Path(scratch.name) / "test.duckdb"
@@ -37,6 +89,17 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
                                  headers={"Authorization": "Bearer operator"})
 
     def test_serves_nothing_before_the_first_release_then_reads_and_refreshes(self):
+        """Verify that serves nothing before the first release then reads and refreshes.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse, client = self.warehouse, self.client
         self.assertEqual(client.get("/health").json()["data"], {"status": "ok"})
         self.assertEqual(client.get("/release").status_code, 503)
@@ -84,12 +147,34 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
         self.assertEqual(client.post("/refresh", json={}).json()["data"]["artifacts"], second["artifacts"])
 
     def test_rejects_unknown_products(self):
+        """Verify that rejects unknown products.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.assertEqual(self.client.get("/products/nope").status_code, 404)
         self.assertEqual(self.client.post("/refresh", json={"products": ["nope"]}).status_code, 422)
         self.assertEqual(self.client.post("/refresh", json={"product": [SHARED]}).status_code, 422)
         self.assertIsNone(self.warehouse.active().id)
 
     def test_refreshes_keep_at_most_the_release_they_replace(self):
+        """Verify that refreshes keep at most the release they replace.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for _ in range(4):
             self.assertEqual(self.client.post("/refresh", json={"products": [SHARED]}).status_code, 200)
         with self.warehouse.connection() as connection:
@@ -99,16 +184,50 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
         self.assertEqual(versions, 2 * len(PRODUCTS))
 
     def test_overlapping_refresh_is_rejected_before_it_builds(self):
+        """Verify that overlapping refresh is rejected before it builds.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         building, finish, build = Event(), Event(), self.warehouse.build
         served = self.client.post("/refresh", json={}).json()["data"]["id"]
 
         def slow_build(*args, **kwargs):
+            """Return slow build.
+
+            Args:
+                args (tuple): Additional positional arguments.
+                kwargs (dict): Additional keyword arguments.
+
+            Returns:
+                Any: Candidate returned to the caller.
+
+            Raises:
+                None.
+            """
             candidate = build(*args, **kwargs)
             building.set()  # only now: a prune by the overlapping request would drop what this build made
             finish.wait(timeout=30)
             return candidate
 
         def refresh():
+            """Process refresh.
+
+            Args:
+                None.
+
+            Returns:
+                None.
+
+            Raises:
+                None.
+            """
             statuses.append(self.client.post("/refresh", json={"products": [SHARED]}).status_code)
 
         # Entering the client gives all requests one event loop, as in a server, so a refresh that blocks it is noticed.
@@ -126,6 +245,17 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
         self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
 
     def test_token_guards_everything_but_health(self):
+        """Verify that token guards everything but health.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         app = Application(self.warehouse, token="s3cr\u00e9t", operator_token="operator")
         client = TestClient(app, client=("127.0.0.1", 50000))  # as from a proxy on this machine
         health = client.get("/health")
@@ -134,6 +264,17 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
                    ("GET", "/docs"), ("GET", "/openapi.json"), ("GET", "/health/"), ("GET", "/no-such-page")]
 
         def unread():
+            """Return unread.
+
+            Args:
+                None.
+
+            Returns:
+                Iterator: Values yielded during unread.
+
+            Raises:
+                AssertionError: The body of a refused request was read.
+            """
             raise AssertionError("the body of a refused request was read")
             yield
 
@@ -152,6 +293,17 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
         self.assertEqual(odd.get("/health").status_code, 200)
 
     def test_refuses_to_listen_without_a_token(self):
+        """Verify that refuses to listen without a token.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for host, environment in (("127.0.0.1", {}), ("0.0.0.0", {}), ("192.0.2.1", {"WAREHOUSE_TOKEN": " \n"}), ("", {})):
             errors = io.StringIO()
             with (
@@ -168,12 +320,34 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
             self.assertIn("WAREHOUSE_TOKEN", errors.getvalue())
 
     def test_graceful_shutdown_checkpoints_without_closing_the_owner(self):
+        """Verify that graceful shutdown checkpoints without closing the owner.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with self.client as client:
             release = client.post("/refresh", json={}).json()["data"]
         self.assertFalse(Path(f"{self.path}.wal").exists())
         self.assertEqual(self.warehouse.active().id, release["id"])
 
     def test_process_publishes_serves_and_stops_on_sigterm(self):
+        """Verify that process publishes serves and stops on sigterm.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.warehouse.build(self.warehouse.active(), ())  # an earlier start that died before publishing
         self.warehouse.close()
         command = [sys.executable, "main.py", "--db", str(self.path), "--scale", "0.01", "--port", "0"]
@@ -196,7 +370,18 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
         self.assertFalse(Path(f"{self.path}.wal").exists())  # closed, not only killed
 
     def run_main(self, token, serve):
-        """Run main() on the test's own warehouse, with serve(app) in place of a listening server."""
+        """Run main() on the test's own warehouse, with serve(app) in place of a listening server.
+
+        Args:
+            token (Any): Token associated with the operation.
+            serve (Any): Serve.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for stop in (signal.SIGINT, signal.SIGTERM):
             self.addCleanup(signal.signal, stop, signal.getsignal(stop))
         folder = self.path.with_name("new")
@@ -214,12 +399,46 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
 
     def test_sigterm_ends_start_up_at_once_and_serving_in_order(self):
         # An interrupt instead of the default action would wait for the first build.
+        """Verify that sigterm ends start up at once and serving in order.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         def current():
+            """Return current.
+
+            Args:
+                None.
+
+            Returns:
+                tuple: Current result.
+
+            Raises:
+                None.
+            """
             return signal.getsignal(signal.SIGINT), signal.getsignal(signal.SIGTERM)
 
         before, handlers = current(), []
 
         def record(*_args, **_options):
+            """Record test server.
+
+            Args:
+                _args (tuple): Args.
+                _options (dict): Options.
+
+            Returns:
+                None.
+
+            Raises:
+                None.
+            """
             handlers.append(current())
 
         with patch.object(self.warehouse, "publish", side_effect=record):
@@ -227,10 +446,32 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
         self.assertEqual(handlers, [before, (signal.SIG_IGN, signal.SIG_IGN)])
 
     def test_first_build_that_fails_ends_the_start(self):
+        """Verify that first build that fails ends the start.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with patch.object(self.warehouse, "build", side_effect=ContractError), self.assertRaises(ContractError):
             self.run_main("token", None)
 
     def test_main_requires_the_token_and_writes_nothing_when_a_release_exists(self):
+        """Verify that main requires the token and writes nothing when a release exists.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.client.post("/refresh", json={})
         self.warehouse.build(self.warehouse.active(), (SHARED,))  # a refresh that died before publishing
         self.warehouse.close()
@@ -238,6 +479,18 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
         self.warehouse = Warehouse(self.path, 0.01)
 
         def serve(app, **_options):
+            """Serve test server.
+
+            Args:
+                app (Any): Application that owns the request lifecycle.
+                _options (dict): Options.
+
+            Returns:
+                None.
+
+            Raises:
+                None.
+            """
             client = TestClient(app)
             self.assertEqual(client.get("/release").status_code, 401)
             self.assertEqual(client.get("/release", headers={"Authorization": "Bearer token"}).status_code, 200)

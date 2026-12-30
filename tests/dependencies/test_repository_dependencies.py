@@ -1,3 +1,20 @@
+"""Test repository dependencies behavior.
+
+Run these cases with python -m unittest tests.dependencies.test_repository_dependencies.
+
+Class:
+    RepositoryDependencies: Provide a repository dependencies fixture for repository dependencies tests.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import models
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
@@ -25,7 +42,34 @@ from tests.dependencies.abstraction import IDependencyTest
 
 
 class RepositoryDependencies(IDependencyTest, TestCase):
+    """Provide a repository dependencies fixture for repository dependencies tests.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_all_domain_models_have_dedicated_repositories() (None): Verify that all domain models have dedicated repositories.
+        test_injected_models_reach_warehouse_and_api() (None): Verify that injected models reach warehouse and api.
+        test_invalid_binding_rejected_before_opening_storage() (None): Verify that invalid binding rejected before opening storage.
+        test_concurrent_requests_share_only_their_own_dependencies() (None): Verify that concurrent requests share only their own dependencies.
+        test_refresh_factory_traces_and_worker_reuse() (None): Verify that refresh factory traces and worker reuse.
+
+    Example:
+        None.
+    """
+
     def test_all_domain_models_have_dedicated_repositories(self):
+        """Verify that all domain models have dedicated repositories.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         discovered = set()
         for module in walk_packages(models.__path__, models.__name__ + "."):
             for value in vars(import_module(module.name)).values():
@@ -37,6 +81,17 @@ class RepositoryDependencies(IDependencyTest, TestCase):
         self.assertEqual(len(discovered), len(set(RepositoryFactory.registry.values())))
 
     def test_injected_models_reach_warehouse_and_api(self):
+        """Verify that injected models reach warehouse and api.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         overrides = {
             key: type("Custom" + cls.__name__, (cls,), {}) for key, cls in ModelFactory.registry.items()
         }
@@ -64,6 +119,19 @@ class RepositoryDependencies(IDependencyTest, TestCase):
         seen = []
 
         def principal(repository, username, role):
+            """Return principal.
+
+            Args:
+                repository (Any): Data access implementation for this operation.
+                username (str): Account name used for lookup.
+                role (str): Access level assigned to the principal.
+
+            Returns:
+                Any: Principal result.
+
+            Raises:
+                None.
+            """
             seen.append(repository)
             return repository.model(username, role)
 
@@ -82,12 +150,34 @@ class RepositoryDependencies(IDependencyTest, TestCase):
             self.assertIs(ModelFactory().get_class(key), default)
 
     def test_invalid_binding_rejected_before_opening_storage(self):
+        """Verify that invalid binding rejected before opening storage.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with self.assertRaises(TypeError):
             ModelFactory({Model.IDENTITY: ModelFactory.registry[Model.PRODUCT]})
         with self.assertRaises(KeyError):
             RepositoryDependency("missing").resolve()
 
     def test_concurrent_requests_share_only_their_own_dependencies(self):
+        """Verify that concurrent requests share only their own dependencies.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         root = Path(self.enterContext(TemporaryDirectory()))
         warehouse = Warehouse(root / "warehouse.db", 0.01)
         self.addCleanup(warehouse.close)
@@ -97,6 +187,17 @@ class RepositoryDependencies(IDependencyTest, TestCase):
         observed = {}
 
         def products():
+            """Return products.
+
+            Args:
+                None.
+
+            Returns:
+                Any: Repo products returned to the caller.
+
+            Raises:
+                None.
+            """
             repo = service.product_repository
             barrier.wait(timeout=10)
             observed[request_id.get()] = (repo, warehouse.product_repository)
@@ -122,6 +223,17 @@ class RepositoryDependencies(IDependencyTest, TestCase):
         self.assertFalse(in_request())
 
     def test_refresh_factory_traces_and_worker_reuse(self):
+        """Verify that refresh factory traces and worker reuse.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         root = Path(self.enterContext(TemporaryDirectory()))
         warehouse = Warehouse(root / "warehouse.db", 0.01)
         self.addCleanup(warehouse.close)
@@ -130,6 +242,17 @@ class RepositoryDependencies(IDependencyTest, TestCase):
         original = warehouse._build_product
 
         def build(*args):
+            """Build test repository dependencies.
+
+            Args:
+                args (tuple): Additional positional arguments.
+
+            Returns:
+                Any: Build result.
+
+            Raises:
+                None.
+            """
             seen.append((request_id.get(), warehouse.candidates))
             return original(*args)
 

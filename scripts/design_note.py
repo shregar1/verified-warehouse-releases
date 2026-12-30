@@ -1,4 +1,34 @@
-"""Build design-note.pdf: uv run --with reportlab python -m scripts.design_note design-note.pdf"""
+"""Build design-note.pdf: uv run --with reportlab python -m scripts.design_note design-note.pdf
+
+Import footer, build, label from scripts.design_note.
+
+Class:
+    None.
+
+Method:
+    footer(canvas, document) (None): Process footer.
+    build(path, pages) (None): Build design note.
+    label(name, text) (tuple): Return label.
+    code(command, text) (tuple): Return code.
+
+Var:
+    INK (Color): Named value for ink.
+    GREEN (Color): Named value for green.
+    TITLE (str): Named value for title.
+    title (ParagraphStyle): Title.
+    subtitle (ParagraphStyle): Subtitle.
+    heading (ParagraphStyle): Heading.
+    body (ParagraphStyle): Payload supplied by the caller.
+    PAGES (list): Named value for pages.
+
+Example:
+    With the optional reportlab dependency installed
+
+    >>> from scripts.design_note import footer
+    >>> from inspect import signature
+    >>> 'canvas' in signature(footer).parameters
+    True
+"""
 import sys
 
 from reportlab.lib.colors import Color
@@ -19,6 +49,18 @@ body = ParagraphStyle("body", fontName="Helvetica", fontSize=11, leading=15.5, t
 
 
 def footer(canvas, document):
+    """Process footer.
+
+    Args:
+        canvas (Any): Canvas.
+        document (Any): Document.
+
+    Returns:
+        None.
+
+    Raises:
+        None.
+    """
     canvas.setStrokeColor(GREEN)
     canvas.line(54, 46, 558, 46)
     canvas.setFont("Helvetica", 9)
@@ -28,6 +70,18 @@ def footer(canvas, document):
 
 
 def build(path, pages):
+    """Build design note.
+
+    Args:
+        path (str | Path): Location of the target resource.
+        pages (Any): Pages.
+
+    Returns:
+        None.
+
+    Raises:
+        None.
+    """
     story = []
     for number, page in enumerate(pages):
         if number:
@@ -39,10 +93,34 @@ def build(path, pages):
 
 
 def label(name, text):
+    """Return label.
+
+    Args:
+        name (Any): Name that identifies the requested item.
+        text (str): Text.
+
+    Returns:
+        tuple: Label result.
+
+    Raises:
+        None.
+    """
     return body, f'<font name="Helvetica-Bold">{name}</font> {text}'
 
 
 def code(command, text):
+    """Return code.
+
+    Args:
+        command (Any): Command.
+        text (str): Text.
+
+    Returns:
+        tuple: Code result.
+
+    Raises:
+        None.
+    """
     return body, f'<font name="Courier">{command}</font> {text}'
 
 
@@ -96,11 +174,10 @@ PAGES = [
         (heading, "Recovery and retention"),
         (body, "A failed check rolls back that product and prevents the build from reaching publication. Completed "
                "siblings can remain staged without becoming visible. A retry starts from the current active manifest. "
-               "Between builds, a prune drops every artifact that neither the active release nor a live reader "
-               "reaches, whether superseded or left by a failed attempt, so storage stops growing with the number of "
-               "releases. When a commit or a rollback cannot finish, the engine could go on serving rows it never "
-               "stored. The process therefore exits without closing the database, and the next start recovers the "
-               "last complete release from disk."),
+               "Two HTTP requests with disjoint targets may build together. Both can change Reporting, so a stale "
+               "publisher gets 409 and must retry. Between batches, pruning retains active and reader-pinned tables. "
+               "If a commit or rollback fails, the process exits without closing DuckDB to avoid serving uncommitted "
+               "data. Restart recovers the last complete release."),
     ],
     [
         (title, "Race and review"),

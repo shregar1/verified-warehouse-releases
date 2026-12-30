@@ -1,3 +1,20 @@
+"""Test refresh orchestrator behavior.
+
+Run these cases with python -m unittest tests.orchestrator.api.v1.test_refresh_orchestrator.
+
+Class:
+    RefreshOrchestratorTests: Exercise refresh orchestrator behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 from contextlib import nullcontext
 from types import MappingProxyType
 from unittest import TestCase
@@ -11,7 +28,31 @@ from tests.orchestrator.api.v1.abstraction import IV1OrchestratorTest
 
 
 class RefreshOrchestratorTests(IV1OrchestratorTest, TestCase):
+    """Exercise refresh orchestrator behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_replay_skips_all_mutations() (None): Verify that replay skips all mutations.
+        test_fresh_refresh_preserves_requested_subset() (None): Verify that fresh refresh preserves requested subset.
+
+    Example:
+        None.
+    """
+
     def test_replay_skips_all_mutations(self):
+        """Verify that replay skips all mutations.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         service = Mock()
         previous = Release("r1", MappingProxyType({"monthly": "v1"}))
         service.claim.return_value = nullcontext(RefreshClaim(previous=previous))
@@ -27,6 +68,17 @@ class RefreshOrchestratorTests(IV1OrchestratorTest, TestCase):
         service.publish.assert_not_called()
 
     def test_fresh_refresh_preserves_requested_subset(self):
+        """Verify that fresh refresh preserves requested subset.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         service = Mock()
         service.claim.return_value = nullcontext(RefreshClaim())
         service.admit.return_value = nullcontext()

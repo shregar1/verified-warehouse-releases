@@ -1,3 +1,20 @@
+"""Test extended security behavior.
+
+Run these cases with python -m unittest tests.services.test_extended_security.
+
+Class:
+    ExtendedTests: Exercise extended behavior.
+
+Method:
+    b64(raw) (Any): Return b64.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import base64
 import json
 import jwt
@@ -25,21 +42,83 @@ from utilities.privacy import sanitize
 
 
 def b64(raw):
+    """Return b64.
+
+    Args:
+        raw (Any): Raw.
+
+    Returns:
+        Any: B64 result.
+
+    Raises:
+        None.
+    """
     return base64.b64encode(raw).decode()
 
 
 class ExtendedTests(IServiceTest, unittest.TestCase):
+    """Exercise extended behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        setUp() (None): Prepare isolated fixtures for each test.
+        client(**settings) (Any): Return client for ExtendedTests.
+        test_signed_identity_requires_claims_and_persistent_logout() (None): Verify that signed identity requires claims and persistent logout.
+        test_lattice_envelope_and_required_mode() (None): Verify that lattice envelope and required mode.
+        test_store_limits_blocks_and_unavailability() (None): Verify that store limits blocks and unavailability.
+        test_tls_and_privacy() (None): Verify that tls and privacy.
+        test_inherited_loguru_urn_and_nested_completion() (None): Verify that inherited loguru urn and nested completion.
+
+    Example:
+        None.
+    """
+
     def setUp(self):
+        """Prepare isolated fixtures for each test.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.owner = Mock(path=str(self.root / "warehouse"))
         self.admin = {"Authorization": "Bearer admin"}
 
     def client(self, **settings):
+        """Return client for ExtendedTests.
+
+        Args:
+            settings (dict): Runtime configuration for this component.
+
+        Returns:
+            Any: Client result for ExtendedTests.
+
+        Raises:
+            None.
+        """
         with patch.dict(os.environ, settings):
             app = Application(self.owner, "reader", "admin")
         return self.enterContext(TestClient(app, client=("127.0.0.1", 9999)))
 
     def test_signed_identity_requires_claims_and_persistent_logout(self):
+        """Verify that signed identity requires claims and persistent logout.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         path = self.root / "public.pem"
         path.write_bytes(
@@ -54,6 +133,17 @@ class ExtendedTests(IServiceTest, unittest.TestCase):
         now = int(time.time())
 
         def headers(**changes):
+            """Return headers.
+
+            Args:
+                changes (dict): Changes.
+
+            Returns:
+                dict: Headers result.
+
+            Raises:
+                None.
+            """
             claims = dict(
                 iss="local-test",
                 aud="alpha",
@@ -75,6 +165,17 @@ class ExtendedTests(IServiceTest, unittest.TestCase):
         self.assertEqual(self.client(**env).get("/auth/me", headers=h).status_code, 401)
 
     def test_lattice_envelope_and_required_mode(self):
+        """Verify that lattice envelope and required mode.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         key = ec.generate_private_key(ec.SECP256R1())
         path = self.root / "key.pem"
         path.write_bytes(key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
@@ -98,6 +199,17 @@ class ExtendedTests(IServiceTest, unittest.TestCase):
         self.assertEqual(c.post("/auth/users", headers=self.admin, json=envelope).status_code, 201)
 
     def test_store_limits_blocks_and_unavailability(self):
+        """Verify that store limits blocks and unavailability.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         c = self.client()
         stores = c.app.state.services.accounts.stores
         stores.redis = Mock()
@@ -118,6 +230,17 @@ class ExtendedTests(IServiceTest, unittest.TestCase):
         self.owner.prune.assert_not_called()
 
     def test_tls_and_privacy(self):
+        """Verify that tls and privacy.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(tls_options("127.0.0.1"), {})
             with self.assertRaises(ValueError):
@@ -128,6 +251,17 @@ class ExtendedTests(IServiceTest, unittest.TestCase):
         )
 
     def test_inherited_loguru_urn_and_nested_completion(self):
+        """Verify that inherited loguru urn and nested completion.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         configure_layer_logging()
         events = []
         sink = logger.add(lambda msg: events.append(msg.record), diagnose=False)

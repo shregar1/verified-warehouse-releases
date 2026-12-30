@@ -60,7 +60,7 @@ The active FastAPI chain uses the following controls. Tests in
 | Path, payload and framing | No control characters, duplicate lengths or ambiguous encodings. Both declared and streamed bodies are bounded, with a deadline on origin reads. |
 | Authentication and authorization | Every registered controller declares a role via a decorator. The same registry drives authorization and OpenAPI. Named sessions expire and can be revoked. Distinct reader and operator service tokens are also supported. |
 | Access policies | Optional startup CIDR allow and deny lists and blocked usernames. A deny takes priority. No proxy-derived client IPs. Agent credentials and WebSockets are refused. |
-| Quotas and concurrency | Global rolling budgets, named-user and peer limits, limited password hashing, one refresh at a time, one coordinator with bounded connections. |
+| Quotas and concurrency | Global rolling budgets, named-user and peer limits, limited password hashing, batches of at most two refreshes with disjoint requested targets, one coordinator with bounded connections. |
 | Health and monitoring | Minimal public health and private supervised readiness and backup checks. No public metrics or administration route. |
 
 ## Extended origin controls

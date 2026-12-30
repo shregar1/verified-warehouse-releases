@@ -1,3 +1,20 @@
+"""Test login controller behavior.
+
+Run these cases with python -m unittest tests.controllers.api.v1.test_login_controller.
+
+Class:
+    LoginControllerTests: Exercise login controller behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -8,7 +25,30 @@ from tests.controllers.api.v1.abstraction import IV1ControllerTest
 
 
 class LoginControllerTests(IV1ControllerTest, TestCase):
+    """Exercise login controller behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_projects_credentials_into_internal_input() (None): Verify that projects credentials into internal input.
+
+    Example:
+        None.
+    """
+
     def test_projects_credentials_into_internal_input(self):
+        """Verify that projects credentials into internal input.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         flow = Mock()
         body = Credentials(username="alice", password="sample secret value")
         LoginController(flow).handle(body)

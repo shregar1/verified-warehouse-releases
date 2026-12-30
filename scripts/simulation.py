@@ -1,4 +1,26 @@
-"""Replay warehouse API journeys against an isolated, legacy SF0.01 release."""
+"""Replay warehouse API journeys against an isolated, legacy SF0.01 release.
+
+Run python -m scripts.simulation from the repository root.
+
+Class:
+    SimulationRunner: Define simulation runner behavior for IScript.
+
+Method:
+    refreshes(seed) (Iterator): Generate reproducible product selections for the simulation seed.
+    simulation_client() (Iterator): Return simulation client.
+    check(label, actual, expected) (None): Check simulation.
+    main() (Any): Run the simulation command using the supplied command-line options.
+
+Var:
+    SHIP (str): Named value for ship.
+    IMPACT (dict): Named value for impact.
+
+Example:
+    >>> from scripts.simulation import SimulationRunner
+    >>> from inspect import signature
+    >>> 'name' in signature(SimulationRunner.request).parameters
+    True
+"""
 import os
 import random
 import secrets
@@ -27,6 +49,17 @@ IMPACT = {
 
 
 def refreshes(seed):
+    """Generate reproducible product selections for the simulation seed.
+
+    Args:
+        seed (Any): Seed for a repeatable simulation.
+
+    Returns:
+        Iterator: Values yielded during refreshes.
+
+    Raises:
+        None.
+    """
     yield "upgrade", [REPORT]
     yield "repeat", [REPORT]
     yield "duplicate", [REPORT, REPORT]
@@ -45,6 +78,17 @@ def refreshes(seed):
 
 @contextmanager
 def simulation_client():
+    """Return simulation client.
+
+    Args:
+        None.
+
+    Returns:
+        Iterator: Values yielded during simulation client.
+
+    Raises:
+        None.
+    """
     with TemporaryDirectory() as folder:
         path = Path(folder) / "simulation.duckdb"
         with closing(Warehouse(path, 0.01)) as warehouse:
@@ -60,12 +104,56 @@ def simulation_client():
 
 
 def check(label, actual, expected):
+    """Check simulation.
+
+    Args:
+        label (Any): Display label.
+        actual (Any): Actual.
+        expected (Any): Expected.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: Label: expected expected, got actual.
+    """
     if actual != expected:
         raise AssertionError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
 class SimulationRunner(IScript):
+    """Define simulation runner behavior for IScript.
+
+    Attributes:
+        client (Any): Client used to communicate with the underlying service.
+        called (set): Called.
+        passed (int): Passed.
+        case (str): Case.
+
+    Methods:
+        request(name, method, path, *, status=200, **kwargs) (Iterator): Request simulation runner.
+        journey(seed) (None): Process journey for SimulationRunner.
+        run(seed) (int): Run the simulation runner operation.
+
+    Example:
+        >>> from scripts.simulation import SimulationRunner
+        >>> from inspect import signature
+        >>> 'name' in signature(SimulationRunner.request).parameters
+        True
+    """
+
     def __init__(self, client):
+        """Initialize SimulationRunner with client.
+
+        Args:
+            client (Any): Client used to communicate with the underlying service.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.client = client
         self.called = set()
         self.passed = 0
@@ -73,6 +161,21 @@ class SimulationRunner(IScript):
 
     @contextmanager
     def request(self, name, method, path, *, status=200, **kwargs):
+        """Request simulation runner.
+
+        Args:
+            name (Any): Name that identifies the requested item.
+            method (str): HTTP verb for the operation.
+            path (str | Path): Location of the target resource.
+            status (int): Outcome or current state of the operation.
+            kwargs (dict): Additional keyword arguments.
+
+        Returns:
+            Iterator: Values yielded during request.
+
+        Raises:
+            None.
+        """
         self.case = f"{name}: {method} {path}"
         response = self.client.request(method, path, **kwargs)
         check("status", response.status_code, status)
@@ -88,6 +191,17 @@ class SimulationRunner(IScript):
         print(f"PASS {self.case}")
 
     def journey(self, seed):
+        """Process journey for SimulationRunner.
+
+        Args:
+            seed (Any): Seed for a repeatable simulation.
+
+        Returns:
+            None.
+
+        Raises:
+            AssertionError: Refresh reused the release ID.
+        """
         with self.request("baseline", "GET", "/release") as previous:
             check("artifacts", set(previous["artifacts"]), set(IMPACT))
         with self.request("health", "GET", "/health") as health:
@@ -148,6 +262,17 @@ class SimulationRunner(IScript):
             previous = new
 
     def run(self, seed):
+        """Run the simulation runner operation.
+
+        Args:
+            seed (Any): Seed for a repeatable simulation.
+
+        Returns:
+            int: Outcome of the simulation runner operation.
+
+        Raises:
+            None.
+        """
         failed = 0
         try:
             self.journey(seed)
@@ -168,6 +293,17 @@ class SimulationRunner(IScript):
 
 
 def main():
+    """Run the simulation command using the supplied command-line options.
+
+    Args:
+        None.
+
+    Returns:
+        Any: Main result.
+
+    Raises:
+        None.
+    """
     seed = os.environ.get("SIMULATION_SEED") or secrets.token_hex(4)
     print(f"Replay with SIMULATION_SEED={shlex.quote(seed)} make simulation", flush=True)
     with simulation_client() as client:

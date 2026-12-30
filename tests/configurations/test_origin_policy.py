@@ -1,3 +1,20 @@
+"""Test origin policy behavior.
+
+Run these cases with python -m unittest tests.configurations.test_origin_policy.
+
+Class:
+    OriginPolicyTests: Exercise origin policy behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,18 +35,72 @@ from utilities.budget import PrincipalBudget
 
 
 class OriginPolicyTests(IConfigurationTest, unittest.TestCase):
+    """Exercise origin policy behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        setUp() (None): Prepare isolated fixtures for each test.
+        client(policy=None, url='http://testserver') (Any): Return client for OriginPolicyTests.
+        test_headers_even_on_errors_and_forwarded_scheme_ignored() (None): Verify that headers even on errors and forwarded scheme ignored.
+        test_registry_is_explicit_and_agrees_with_schema() (None): Verify that registry is explicit and agrees with schema.
+        test_denied_peer_and_unsupported_agents_never_reach_controller() (None): Verify that denied peer and unsupported agents never reach controller.
+        test_malformed_transport_is_rejected() (None): Verify that malformed transport is rejected.
+        test_blocked_user_cannot_login_or_continue() (None): Verify that blocked user cannot login or continue.
+        test_budgets_are_bounded_and_isolated() (None): Verify that budgets are bounded and isolated.
+        test_invalid_configuration_and_production_docs() (None): Verify that invalid configuration and production docs.
+
+    Example:
+        None.
+    """
+
     def setUp(self):
+        """Prepare isolated fixtures for each test.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         root = Path(self.enterContext(TemporaryDirectory()))
         self.owner = Mock(path=str(root / "db"))
         self.admin = {"Authorization": "Bearer operator"}
 
     def client(self, policy=None, url="http://testserver"):
+        """Return client for OriginPolicyTests.
+
+        Args:
+            policy (Any): Policy.
+            url (str): Destination or resource address.
+
+        Returns:
+            Any: Client result for OriginPolicyTests.
+
+        Raises:
+            None.
+        """
         app = Application(self.owner, "reader", "operator", policy=policy)
         return self.enterContext(
             TestClient(app, base_url=url, client=("127.0.0.1", 5000), raise_server_exceptions=False)
         )
 
     def test_headers_even_on_errors_and_forwarded_scheme_ignored(self):
+        """Verify that headers even on errors and forwarded scheme ignored.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         c = self.client()
         for r in (
             c.get("/health", headers={"X-Forwarded-Proto": "https"}),
@@ -48,6 +119,17 @@ class OriginPolicyTests(IConfigurationTest, unittest.TestCase):
         self.assertNotIn("private", r.text)
 
     def test_registry_is_explicit_and_agrees_with_schema(self):
+        """Verify that registry is explicit and agrees with schema.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with self.assertRaises(ValueError):
             RoutePolicy([type("Undeclared", (), {})])
         with self.assertRaises(ValueError):
@@ -66,6 +148,17 @@ class OriginPolicyTests(IConfigurationTest, unittest.TestCase):
                 self.assertEqual("security" in op, routes.roles[method.upper(), path] is not Role.PUBLIC)
 
     def test_denied_peer_and_unsupported_agents_never_reach_controller(self):
+        """Verify that denied peer and unsupported agents never reach controller.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with patch.dict(
             "os.environ", WAREHOUSE_ALLOWED_CIDRS="127.0.0.0/8", WAREHOUSE_DENIED_CIDRS="127.0.0.1"
         ):
@@ -80,6 +173,17 @@ class OriginPolicyTests(IConfigurationTest, unittest.TestCase):
         self.owner.active.assert_not_called()
 
     def test_malformed_transport_is_rejected(self):
+        """Verify that malformed transport is rejected.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for fields in [
             [("content-length", "1"), ("transfer-encoding", "chunked")],
             [("content-length", "1"), ("content-length", "1")],
@@ -92,6 +196,17 @@ class OriginPolicyTests(IConfigurationTest, unittest.TestCase):
         self.assertEqual(self.client().get("/health%0A").status_code, 400)
 
     def test_blocked_user_cannot_login_or_continue(self):
+        """Verify that blocked user cannot login or continue.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         credentials = {"username": "restricted", "password": "temporary-only-password"}
         c = self.client()
         self.assertEqual(c.post("/auth/users", headers=self.admin, json=credentials).status_code, 201)
@@ -103,6 +218,17 @@ class OriginPolicyTests(IConfigurationTest, unittest.TestCase):
         self.assertEqual(blocked.post("/auth/login", json=credentials).status_code, 401)
 
     def test_budgets_are_bounded_and_isolated(self):
+        """Verify that budgets are bounded and isolated.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         clock = Mock(return_value=0)
         quota = PrincipalBudget(clock, limit=3, named_limit=1)
         quota.take("a", "alice")
@@ -117,6 +243,17 @@ class OriginPolicyTests(IConfigurationTest, unittest.TestCase):
         self.assertEqual(len(quota.events), 1)
 
     def test_invalid_configuration_and_production_docs(self):
+        """Verify that invalid configuration and production docs.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with patch.dict("os.environ", WAREHOUSE_ALLOWED_CIDRS=""):
             with self.assertRaises(ValueError):
                 SecurityPolicy.from_env()

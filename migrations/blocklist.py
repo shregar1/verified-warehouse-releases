@@ -1,4 +1,23 @@
-"""Run explicitly with a migration account against Alpha's MongoDB database."""
+"""Run explicitly with a migration account against Alpha's MongoDB database.
+
+Import migrate, records, VALIDATOR from migrations.blocklist.
+
+Class:
+    None.
+
+Method:
+    migrate(database) (None): Backfill missing document fields while guarding against concurrent changes.
+
+Var:
+    records (Any): Records.
+    VALIDATOR (dict): Named value for validator.
+
+Example:
+    >>> from migrations.blocklist import migrate
+    >>> from inspect import signature
+    >>> 'database' in signature(migrate).parameters
+    True
+"""
 
 import os
 from datetime import UTC
@@ -24,6 +43,18 @@ VALIDATOR = {
 
 
 def migrate(database):
+    """Backfill missing document fields while guarding against concurrent changes.
+
+    Args:
+        database (Any): Database used by this operation.
+
+    Returns:
+        None.
+
+    Raises:
+        ValueError: Existing blocklist validator requires manual reconciliation.
+        RuntimeError: Concurrent blocklist change, rerun migration.
+    """
     if "blacklist" not in database.list_collection_names():
         database.create_collection("blacklist", validator=VALIDATOR)
     collection = database["blacklist"]

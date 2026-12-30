@@ -25,3 +25,9 @@ backups/
 build/
 dist/
 *.log
+
+.coverage
+.coverage.*
+htmlcov/
+
+/docs/attack.md

@@ -1,3 +1,20 @@
+"""Test request context behavior.
+
+Run these cases with python -m unittest tests.middlewares.request.test_request_context.
+
+Class:
+    RequestContextTests: Exercise request context behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,12 +33,49 @@ from utilities.hmac import DeviceHMAC
 
 
 class RequestContextTests(IRequestMiddlewareTest, TestCase):
+    """Exercise request context behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        setUp() (None): Prepare isolated fixtures for each test.
+        test_rejects_bad_references_on_all_routes_before_auth() (None): Verify that rejects bad references on all routes before auth.
+        test_state_isolation_and_error_headers() (None): Verify that state isolation and error headers.
+        test_worker_and_factory_logs() (None): Verify that worker and factory logs.
+
+    Example:
+        None.
+    """
+
     def setUp(self):
+        """Prepare isolated fixtures for each test.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.proof = DeviceHMAC.from_env().issue()
         self.device = self.proof.split(".")[1]
         self.path = Path(self.enterContext(TemporaryDirectory())) / "test.db"
 
     def test_rejects_bad_references_on_all_routes_before_auth(self):
+        """Verify that rejects bad references on all routes before auth.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         owner = Mock(path=str(self.path))
         app = Application(owner, "read", "operator")
         with TestClient(app) as c:
@@ -51,10 +105,32 @@ class RequestContextTests(IRequestMiddlewareTest, TestCase):
                 self.assertEqual(r.status_code, 400)
 
     def test_state_isolation_and_error_headers(self):
+        """Verify that state isolation and error headers.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         owner = Mock(path=str(self.path))
         app = Application(owner, "read")
 
         def context(request: Request):
+            """Return context.
+
+            Args:
+                request (Request): Incoming request and its scoped state.
+
+            Returns:
+                list: Context result.
+
+            Raises:
+                None.
+            """
             return [
                 request.state.reference_id,
                 request.state.idempotency_key,
@@ -69,6 +145,17 @@ class RequestContextTests(IRequestMiddlewareTest, TestCase):
         from dependencies.services import releases
 
         def inspect(request: Request):
+            """Inspect test request context.
+
+            Args:
+                request (Request): Incoming request and its scoped state.
+
+            Returns:
+                Any: App state services releases returned to the caller.
+
+            Raises:
+                None.
+            """
             observed[request.state.reference_id] = context(request)
             return app.state.services.releases
 
@@ -76,6 +163,17 @@ class RequestContextTests(IRequestMiddlewareTest, TestCase):
         app.dependency_overrides[releases] = inspect
 
         def read(i):
+            """Read test request context.
+
+            Args:
+                i (Any): I.
+
+            Returns:
+                Any: Read result.
+
+            Raises:
+                None.
+            """
             headers = {"X-Reference-ID": f"ref-{i}", "X-Idempotency-Key": "ignored"}
             if i:
                 headers.update({"Idempotency-Key": "retry"})
@@ -100,6 +198,17 @@ class RequestContextTests(IRequestMiddlewareTest, TestCase):
             self.assertEqual(r.headers["x-transaction-id"], r.json()["transactionUrn"])
 
     def test_worker_and_factory_logs(self):
+        """Verify that worker and factory logs.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         from utilities.log_identity import log_identity
 
         configure_layer_logging()

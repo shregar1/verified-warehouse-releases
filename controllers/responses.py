@@ -1,4 +1,23 @@
-"""One response contract for controllers, early denials and framework errors."""
+"""One response contract for controllers, early denials and framework errors.
+
+Import success, failure, MESSAGES from controllers.responses. Register the controller with the API router during application setup.
+
+Class:
+    None.
+
+Method:
+    success(operation, data, urn, reference, response_dto=None) (Any): Wrap the result in the standard success envelope.
+    failure(scope, error, headers=None) (JSONResponse): Build the error envelope for a failed operation.
+
+Var:
+    MESSAGES (dict): Named value for messages.
+
+Example:
+    >>> from controllers.responses import success
+    >>> from inspect import signature
+    >>> 'operation' in signature(success).parameters
+    True
+"""
 
 from http import HTTPStatus
 
@@ -24,6 +43,21 @@ MESSAGES = {
 
 
 def success(operation, data, urn, reference, response_dto=None):
+    """Wrap the result in the standard success envelope.
+
+    Args:
+        operation (Any): Operation.
+        data (Any): Input data for this operation.
+        urn (str): Stable resource or transaction identifier.
+        reference (Any): Reference.
+        response_dto (Any): Response dto.
+
+    Returns:
+        Any: Success result.
+
+    Raises:
+        None.
+    """
     if response_dto is None:
         response_dto = DTODependency(operation)()
     return response_dto(
@@ -37,6 +71,19 @@ def success(operation, data, urn, reference, response_dto=None):
 
 
 def failure(scope, error, headers=None):
+    """Build the error envelope for a failed operation.
+
+    Args:
+        scope (Any): Context shared for this operation.
+        error (Any): Failure to report or translate.
+        headers (Mapping | None): Header values for the exchange.
+
+    Returns:
+        JSONResponse: Failure result.
+
+    Raises:
+        None.
+    """
     if isinstance(error, ApplicationError):
         error = ExceptionDependency.resolve(error)
     state = scope["state"]

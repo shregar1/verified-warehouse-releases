@@ -1,4 +1,19 @@
-"""Single-process coordinator entry point."""
+"""Single-process coordinator entry point.
+
+Run this entry point after configuring the application environment.
+
+Class:
+    None.
+
+Method:
+    main() (None): Run the main command using the supplied command-line options.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
 
 import signal
 import uvicorn
@@ -11,6 +26,17 @@ from startup import bootstrap, configure_logging
 
 
 def main():
+    """Run the main command using the supplied command-line options.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        None.
+    """
     args, token, operator = settings()
     configure_logging()
     tls = tls_options(args.host)

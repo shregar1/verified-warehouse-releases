@@ -1,3 +1,20 @@
+"""Test account repository behavior.
+
+Run these cases with python -m unittest tests.repositories.test_account_repository.
+
+Class:
+    AccountRepositoryTests: Exercise account repository behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -8,7 +25,30 @@ from tests.repositories.abstraction import IRepositoryTest
 
 
 class AccountRepositoryTests(IRepositoryTest, TestCase):
+    """Exercise account repository behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_session_expiry_and_deletion() (None): Verify that session expiry and deletion.
+
+    Example:
+        None.
+    """
+
     def test_session_expiry_and_deletion(self):
+        """Verify that session expiry and deletion.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         root = Path(self.enterContext(TemporaryDirectory()))
         repo = AccountRepository(root / "users.db")
         user = InsertUser(

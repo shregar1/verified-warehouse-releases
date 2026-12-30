@@ -1,4 +1,23 @@
-"""Shared HTTP safeguards for the API and paired Swagger client."""
+"""Shared HTTP safeguards for the API and paired Swagger client.
+
+Import security_headers, validate_transport, SECURITY from middlewares.security. Install the middleware through the application middleware factory.
+
+Class:
+    None.
+
+Method:
+    security_headers(scope) (Any | dict): Build defensive response headers for the selected transport.
+    validate_transport(scope, headers, limit) (None): Validate the request transport and framing before handing off the body.
+
+Var:
+    SECURITY (dict): Named value for security.
+
+Example:
+    >>> from middlewares.security import security_headers
+    >>> from inspect import signature
+    >>> 'scope' in signature(security_headers).parameters
+    True
+"""
 
 import re
 from urllib.parse import unquote_plus
@@ -16,12 +35,36 @@ SECURITY = {
 
 
 def security_headers(scope):
+    """Build defensive response headers for the selected transport.
+
+    Args:
+        scope (Any): Context shared for this operation.
+
+    Returns:
+        Any | dict: Security headers result.
+
+    Raises:
+        None.
+    """
     if scope["scheme"] == "https":
         return {**SECURITY, "Strict-Transport-Security": "max-age=31536000; includeSubDomains"}
     return SECURITY.copy()
 
 
 def validate_transport(scope, headers, limit):
+    """Validate the request transport and framing before handing off the body.
+
+    Args:
+        scope (Any): Context shared for this operation.
+        headers (Mapping): Header values for the exchange.
+        limit (int): Upper bound enforced by the operation.
+
+    Returns:
+        None.
+
+    Raises:
+        HTTPException: The operation reports HTTP exception. When encodings and (lengths or encodings != ['chunked']) evaluates to true. When len(value) > 10 or int(value) > limit evaluates to true.
+    """
     if any(ord(char) < 32 or ord(char) == 127 for char in scope["path"]):
         raise ExceptionDependency.create(HTTPException, 400, "Invalid path")
     if any(h in headers for h in ("x-agent", "x-agent-key", "x-mcp-key")):

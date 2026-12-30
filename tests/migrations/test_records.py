@@ -1,3 +1,20 @@
+"""Test records behavior.
+
+Run these cases with python -m unittest tests.migrations.test_records.
+
+Class:
+    RecordTests: Exercise record behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import sqlite3
 import subprocess
 import sys
@@ -17,10 +34,47 @@ from tests.migrations.abstraction import IMigrationTest
 
 
 class RecordTests(IMigrationTest, unittest.TestCase):
+    """Exercise record behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        setUp() (None): Prepare isolated fixtures for each test.
+        test_account_migration_keeps_existing_sessions_and_sequence() (None): Verify that account migration keeps existing sessions and sequence.
+        test_envelope_contract_and_http_errors() (None): Verify that envelope contract and http errors.
+        test_crash_after_initialization_and_product_columns() (None): Verify that crash after initialization and product columns.
+
+    Example:
+        None.
+    """
+
     def setUp(self):
+        """Prepare isolated fixtures for each test.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.root = Path(self.enterContext(TemporaryDirectory()))
 
     def test_account_migration_keeps_existing_sessions_and_sequence(self):
+        """Verify that account migration keeps existing sessions and sequence.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         path = self.root / "accounts.db"
         with closing(sqlite3.connect(path)) as db:
             db.executescript("""
@@ -62,6 +116,17 @@ class RecordTests(IMigrationTest, unittest.TestCase):
         self.assertIsNone(repo.credentials("old"))
 
     def test_envelope_contract_and_http_errors(self):
+        """Verify that envelope contract and http errors.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         app = Application(Mock(path=str(self.root / "db")), "reader", "operator")
         with TestClient(app) as c:
             for response, code, key in [
@@ -86,6 +151,17 @@ class RecordTests(IMigrationTest, unittest.TestCase):
                     self.assertNotEqual(body["referenceUrn"], body["transactionUrn"])
 
     def test_crash_after_initialization_and_product_columns(self):
+        """Verify that crash after initialization and product columns.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         path = self.root / "initial.duckdb"
         subprocess.run(
             [

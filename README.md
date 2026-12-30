@@ -8,7 +8,7 @@ changes halfway through a Sales refresh, the Sales totals can be correct for an 
 obsolete. Alpha checks the input versions again at publication. It rejects the stale result and keeps
 the last good release available.
 
-[Run the demo](#run-the-demo) · [Database canvas](#database-canvas) · [API canvas](#api-canvas) · [Run the server](#run-the-server) · [Python example](#use-it-from-python) · [Repository](#repository-structure) · [Security](#security-and-access) · [Rules](#engineering-rules)
+[Run the demo](#run-the-demo) · [Database canvas](#database-canvas) · [API canvas](#api-canvas) · [Run the server](#run-the-server) · [Python example](#use-it-from-python) · [Repository](#repository-structure) · [Security](#security-and-access) · [Rules](#engineering-rules) · [Testing engines](#simulation-and-adversarial-testing)
 
 ## How it works
 
@@ -342,14 +342,16 @@ Each attempt has its own transaction ID and echoes its client reference.
   and publishing. Its manifest can outlive the physical artifacts.
 - **Start a new refresh** with a new key. The key is optional and accepts 1–255 characters from
   `A–Z`, `a–z`, `0–9` and `:._~+/=-`. A rolled-back write leaves the key available for another attempt.
-- **Handle contention** by checking the response key on HTTP 409. The server admits one HTTP
-  refresh at a time. Within a refresh, Sales and Fulfillment can build in parallel.
-  For `REFRESH_BUSY` or `IDEMPOTENCY_IN_PROGRESS`, wait and retry with the same key and body.
-  For `RELEASE_CHANGED`, retry against the winning release. For `IDEMPOTENCY_PAYLOAD_MISMATCH`,
-  restore the original product set or use a new key for a different refresh.
+- **Handle contention** by checking the response key on HTTP 409. Explicit, non-overlapping product
+  sets can build together in a batch of two. An empty set needs exclusive access. After a second build
+  joins, both must finish before the next batch. Sales and Fulfillment can each rebuild Reporting, so
+  publication still checks the base release. For `REFRESH_BUSY` or `IDEMPOTENCY_IN_PROGRESS`, wait
+  and retry with the same key and body. For `RELEASE_CHANGED`, retry with that key and body against
+  the winning release. For `IDEMPOTENCY_PAYLOAD_MISMATCH`, restore the original product set or use
+  a new key for a different refresh.
 
-The server prunes unused artifacts before building. Set client timeouts to cover verification
-and publication of a full rebuild.
+The warehouse owns the admission lock. The first request in a batch prunes unused artifacts before
+either build starts. Set client timeouts to cover verification and publication of a full rebuild.
 
 Stop the example server from the shell that started it.
 
@@ -394,7 +396,7 @@ after an interrupt and let the next start recover. Keep `close()` out of uncondi
   worker. Allow time for first publication. `SIGTERM` or Ctrl-C drains requests. A second interrupt
   can cut off a response even if publication succeeds. Check the active release or retry with the
   original key. A commit or rollback failure exits with status 70 and requires a restart.
-- **Retention.** The server runs `prune()` before the initial build and before each refresh build.
+- **Retention.** The server runs `prune()` before the initial build and before each batch of refreshes.
   It keeps versions used by the active release or pinned by live readers, even across multiple
   refreshes. Pending candidates have no such protection. When using Python directly, prune between
   builds. DuckDB can reuse freed space without shrinking the file. After a contract change, run a
@@ -515,16 +517,57 @@ with existing readers and clients.
 | Command | Scope |
 | --- | --- |
 | `make check-imports` / `make sort-imports` | Inspect import order or apply the repository's ordering rules |
+| `make check-docstrings` | Validate package, file, class and callable documentation |
 | `make test` | Run the regression suite against isolated databases |
+| `make coverage` | Run the suite and recovery stress tests. Require 90% statement coverage across application code, scripts and migrations. |
 | `SIMULATION_SEED=42 make simulation` | Exercise all ten API operations in process with a repeatable refresh sequence |
-| `make check` | Check imports, run the tests and run one simulation |
+| `make check` | Check imports and docstrings, run the tests and run one simulation |
 | `make adversarial` | Run import checks, the suite, concurrent recovery stress and 100 simulations using seeds 1–100 |
 
-The [simulation](scripts/simulation.py) makes 102 requests against a temporary SF0.01 warehouse,
-including 27 successful refreshes. It checks which artifacts changed, reads back the published
-release and fails if an operation was missed. Omit the seed to generate a new sequence.
-The [adversarial runner](scripts/adversarial.py) writes logs and `results.csv` under
-`.demo/adversarial-*/`. The server process tests require permission to bind a temporary loopback port.
+## Simulation and adversarial testing
+
+### Simulation engine
+
+Run `make simulation` for one reproducible journey through all ten API operations.
+The [engine](scripts/simulation.py) creates a temporary DuckDB warehouse at TPC-H SF0.01
+and calls the application in process. A test clock spaces out requests without
+changing the production rate limits or making the test wait. You can leave the local server stopped.
+
+Each run makes **102 requests**, including 27 successful refreshes. The engine checks
+login, permissions, logout and invalid requests. After each accepted refresh it compares
+artifact IDs against an independent list of expected changes, reads back the active
+release and checks that the monthly report belongs to it.
+
+The first two requests for `monthly_commercial_summary` illustrate why the starting
+state matters. The first upgrades deliberately outdated verification records for all
+four products. The second must change only the monthly artifact. A successful response
+with an unnecessary rebuild fails the simulation.
+
+A passing run ends with `102 passed, 0 failed, 0 uncovered operations`. The runner prints
+the seed so you can repeat the same selection of products.
+
+### Adversarial testing engine
+
+Run `make adversarial` before changing publication, recovery or retry behavior.
+The [runner](scripts/adversarial.py) checks import order and runs the regression suite,
+then [tests recovery under concurrent traffic](scripts/stress.py). It interrupts a
+build before publication, checks that readers still see the last good release, retries,
+and verifies the committed result after reopening the database. Process tests need
+a temporary loopback port.
+
+The runner then executes seeds 1–100 with up to four workers. Each seed combines seven
+fixed refresh cases with 20 generated selections. A passing batch requires **10,200
+successful requests, 100 distinct generated sequences and all 16 product subsets**,
+including the empty selection. These counts measure the tested cases. They do not
+cover every possible ordering of concurrent requests.
+
+The command prints its results directory under `.demo/adversarial-*/`. Use `suite.log`
+for regression failures, `stress.log` for recovery failures and `results.csv` to find
+a failing seed. For example, open `42.log` and repeat that journey with the same seed.
+
+```sh
+SIMULATION_SEED=42 make simulation
+```
 
 Run a single layer or the recovery stress test when diagnosing a failure.
 

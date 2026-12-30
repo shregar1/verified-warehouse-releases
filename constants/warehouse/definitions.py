@@ -1,3 +1,20 @@
+"""Declare definitions warehouse constants values.
+
+Import DEFINITIONS from constants.warehouse.definitions.
+
+Class:
+    None.
+
+Method:
+    None.
+
+Var:
+    DEFINITIONS (dict): Named value for definitions.
+
+Example:
+    >>> from constants.warehouse.definitions import DEFINITIONS
+"""
+
 DEFINITIONS = {
     "line_financials": (
         "Shared models",

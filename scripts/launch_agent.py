@@ -1,4 +1,21 @@
-"""Install the Alpha launch agent after provisioning the private service directory."""
+"""Install the Alpha launch agent after provisioning the private service directory.
+
+Import install, LABEL from scripts.launch_agent.
+
+Class:
+    None.
+
+Method:
+    install() (None): Check required paths and install the per-user macOS service definition.
+
+Var:
+    LABEL (str): Named value for label.
+
+Example:
+    >>> from scripts.launch_agent import install
+    >>> callable(install)
+    True
+"""
 
 import os
 import plistlib
@@ -9,6 +26,17 @@ LABEL = "com.alpha.verified-warehouse"
 
 
 def install():
+    """Check required paths and install the per-user macOS service definition.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        FileNotFoundError: When not path.is_file() evaluates to true.
+    """
     root = Path.home() / "Library/Application Support/Alpha"
     app = root / "app"
     python = app / ".venv/bin/python"

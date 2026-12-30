@@ -1,4 +1,25 @@
-"""Single-process origin controls. Never trust client-supplied forwarding headers."""
+"""Single-process origin controls. Never trust client-supplied forwarding headers.
+
+Import Access, MAX_BODY, NO_STORE from middlewares.access. Install the middleware through the application middleware factory.
+
+Class:
+    Access: Define access behavior for IMiddleware.
+
+Method:
+    None.
+
+Var:
+    stage (Callable): Decorator that records start, completion and failure events.
+    logger (Logger): Logger for events emitted by this module.
+    MAX_BODY (int): Named value for max body.
+    NO_STORE (dict): Named value for no store.
+
+Example:
+    >>> from middlewares.access import Access
+    >>> from inspect import signature
+    >>> 'scope' in signature(Access.authorize).parameters
+    True
+"""
 
 import asyncio
 import logging
@@ -30,9 +51,53 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 class Access(IMiddleware):
+    """Define access behavior for IMiddleware.
+
+    Attributes:
+        post_request_context_dto (DTODependency): Injected DTO dependency.
+        credentials (Any): Authentication material for the account.
+        security (Any): Security.
+        routes (Any): Operations registered with the application.
+        policy (Any): Policy.
+        app (Any): Application that owns the request lifecycle.
+        accounts (Any): Accounts.
+        public (Any): Public.
+        login (Any): Login.
+        requests (Any): Requests.
+        lookups (Any): Lookups.
+        invalid (Any): Invalid.
+
+    Methods:
+        authorize(scope, headers) (Any): Check the caller’s credentials and required role before dispatch.
+        dispatch(scope, receive, private) (Any | None): Dispatch access.
+
+    Example:
+        >>> from middlewares.access import Access
+        >>> from inspect import signature
+        >>> 'scope' in signature(Access.authorize).parameters
+        True
+    """
     post_request_context_dto = DTODependency(PostRequestContext)
 
     def __init__(self, app, accounts, tokens, clock, routes, policy, credentials, security):
+        """Initialize Access.
+
+        Args:
+            app (Any): Application that owns the request lifecycle.
+            accounts (Any): Accounts.
+            tokens (Any): Tokens.
+            clock (Callable): Time source used to evaluate expiry or elapsed time.
+            routes (Any): Operations registered with the application.
+            policy (Any): Policy.
+            credentials (Any): Authentication material for the account.
+            security (Any): Security.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.credentials = credentials
         self.security = security
         self.routes = routes
@@ -48,6 +113,18 @@ class Access(IMiddleware):
         self.invalid = budget(60, clock)
 
     async def authorize(self, scope, headers):
+        """Check the caller’s credentials and required role before dispatch.
+
+        Args:
+            scope (Any): Context shared for this operation.
+            headers (Mapping): Header values for the exchange.
+
+        Returns:
+            Any: Authorize result for Access.
+
+        Raises:
+            HTTPException: When not self.policy.permits(peer) evaluates to true. The operation reports HTTP exception. When not identity evaluates to true. When identity.username in self.policy.blocked_users evaluates to true. When role is Role.OPERATOR and identity.role != 'operator' evaluates to true.
+        """
         peer = (scope.get("client") or ("",))[0]
         if not self.policy.permits(peer):
             raise ExceptionDependency.create(HTTPException, 403, "Access denied")
@@ -132,6 +209,19 @@ class Access(IMiddleware):
             raise ExceptionDependency.create(HTTPException, 403, "Operator access required")
 
     async def __call__(self, scope, receive, send):
+        """Invoke Access with the supplied arguments.
+
+        Args:
+            scope (Any): Context shared for this operation.
+            receive (Callable): Callback that reads the next ASGI event.
+            send (Callable): Callback that forwards an outgoing ASGI event.
+
+        Returns:
+            Any: Value produced by invoking Access.
+
+        Raises:
+            None.
+        """
         if scope["type"] == "websocket":
             return await send({"type": "websocket.close", "code": 1008})
         if scope["type"] != "http":
@@ -140,11 +230,35 @@ class Access(IMiddleware):
         await self._request(scope, receive, send)
 
     async def _request(self, scope, receive, send):
+        """Request access.
+
+        Args:
+            scope (Any): Context shared for this operation.
+            receive (Callable): Callback that reads the next ASGI event.
+            send (Callable): Callback that forwards an outgoing ASGI event.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         rid = request_id.get()
         started = monotonic()
         status = None
 
         async def private(message):
+            """Process private.
+
+            Args:
+                message (Any): Message associated with the operation.
+
+            Returns:
+                None.
+
+            Raises:
+                None.
+            """
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
@@ -206,6 +320,19 @@ class Access(IMiddleware):
             )
 
     async def dispatch(self, scope, receive, private):
+        """Dispatch access.
+
+        Args:
+            scope (Any): Context shared for this operation.
+            receive (Callable): Callback that reads the next ASGI event.
+            private (Any): Private.
+
+        Returns:
+            Any | None: Dispatch result for Access.
+
+        Raises:
+            None.
+        """
         headers = Headers(scope=scope)
         try:
             with self.step(__name__, "request.transport"):
@@ -226,6 +353,17 @@ class Access(IMiddleware):
         deadline = asyncio.get_running_loop().time() + 10
 
         async def bounded_receive():
+            """Return bounded receive.
+
+            Args:
+                None.
+
+            Returns:
+                Any: Message returned to the caller.
+
+            Raises:
+                HTTPException: When the underlying operation raises TimeoutError. When remaining < 0 evaluates to true.
+            """
             nonlocal remaining
             try:
                 async with asyncio.timeout_at(deadline):
@@ -267,6 +405,17 @@ class Access(IMiddleware):
             sent = False
 
             async def source():
+                """Return source.
+
+                Args:
+                    None.
+
+                Returns:
+                    Any | dict: Source result.
+
+                Raises:
+                    None.
+                """
                 nonlocal sent
                 if sent:
                     return await receive()

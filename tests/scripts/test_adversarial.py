@@ -1,3 +1,20 @@
+"""Test adversarial behavior.
+
+Run these cases with python -m unittest tests.scripts.test_adversarial.
+
+Class:
+    AdversarialTests: Exercise adversarial behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import io
 import unittest
 from contextlib import redirect_stdout
@@ -10,8 +27,45 @@ from tests.scripts.abstraction import IScriptTest
 
 
 class AdversarialTests(IScriptTest, unittest.TestCase):
+    """Exercise adversarial behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_batch_records_failure_and_continues() (None): Verify that batch records failure and continues.
+        test_zero_exit_with_truncated_log_is_a_failure() (None): Verify that zero exit with truncated log is a failure.
+        test_parent_reports_failed_suite_even_when_simulations_pass() (None): Verify that parent reports failed suite even when simulations pass.
+
+    Example:
+        None.
+    """
+
     def test_batch_records_failure_and_continues(self):
+        """Verify that batch records failure and continues.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         def simulate(folder, seed):
+            """Simulate test adversarial.
+
+            Args:
+                folder (Path): Directory containing the operation’s files.
+                seed (Any): Seed for a repeatable simulation.
+
+            Returns:
+                tuple: Simulate result.
+
+            Raises:
+                None.
+            """
             if seed == 1:
                 return (seed, 1, 0, 0, 0, "FAIL"), ()
             return (seed, 0, 102, 20, 1, "PASS"), (("monthly_commercial_summary",),)
@@ -29,6 +83,17 @@ class AdversarialTests(IScriptTest, unittest.TestCase):
             self.assertIn("2,0,102,20,1,PASS", results)
 
     def test_zero_exit_with_truncated_log_is_a_failure(self):
+        """Verify that zero exit with truncated log is a failure.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with TemporaryDirectory() as tmp, patch.object(adversarial, "execute", return_value=0):
             folder = Path(tmp)
             (folder / "42.log").write_text("Replay with SIMULATION_SEED=42 make simulation\n")
@@ -37,6 +102,17 @@ class AdversarialTests(IScriptTest, unittest.TestCase):
             self.assertFalse(sequence)
 
     def test_parent_reports_failed_suite_even_when_simulations_pass(self):
+        """Verify that parent reports failed suite even when simulations pass.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with (
             TemporaryDirectory() as tmp,
             patch.object(adversarial, "mkdtemp", return_value=tmp),

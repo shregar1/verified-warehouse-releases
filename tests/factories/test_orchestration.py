@@ -1,3 +1,20 @@
+"""Test orchestration behavior.
+
+Run these cases with python -m unittest tests.factories.test_orchestration.
+
+Class:
+    OrchestrationTests: Exercise orchestration behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -12,7 +29,30 @@ from tests.factories.abstraction import IFactoryTest
 
 
 class OrchestrationTests(IFactoryTest, TestCase):
+    """Exercise orchestration behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_each_route_has_a_fresh_orchestrator_and_shared_service() (None): Verify that each route has a fresh orchestrator and shared service.
+
+    Example:
+        None.
+    """
+
     def test_each_route_has_a_fresh_orchestrator_and_shared_service(self):
+        """Verify that each route has a fresh orchestrator and shared service.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         root = Path(self.enterContext(TemporaryDirectory()))
         app = Application(Mock(path=str(root / "test")), "read")
         services = app.state.services

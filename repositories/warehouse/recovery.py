@@ -1,4 +1,24 @@
-"""Offline recovery checks and session-free SQLite backup."""
+"""Offline recovery checks and session-free SQLite backup.
+
+Import verify, copy_accounts, DB from repositories.warehouse.recovery. Obtain the repository through its dependency provider.
+
+Class:
+    None.
+
+Method:
+    verify(folder, *, read_only=False) (Any): Allow WAL replay on staging copies only. Published copies are checked read-only.
+    copy_accounts(data, folder) (None): Copy accounts.
+
+Var:
+    DB (str): Named value for db.
+    AUTH (Any): Named value for auth.
+
+Example:
+    >>> from repositories.warehouse.recovery import verify
+    >>> from inspect import signature
+    >>> 'folder' in signature(verify).parameters
+    True
+"""
 
 import duckdb
 import json
@@ -10,7 +30,19 @@ AUTH = DB + ".auth.sqlite3"
 
 
 def verify(folder, *, read_only=False):
-    """Allow WAL replay on staging copies only. Published copies are checked read-only."""
+    """Allow WAL replay on staging copies only. Published copies are checked read-only.
+
+    Args:
+        folder (Path): Directory containing the operation’s files.
+        read_only (bool): Read only.
+
+    Returns:
+        Any: Release returned to the caller.
+
+    Raises:
+        FileNotFoundError: When not (folder / DB).is_file() evaluates to true.
+        ValueError: No active release. No published products. Missing recovery evidence for name. Inconsistent recovery inputs for name. Failed recovery checks for name. Unverified recovery table for name. Account database integrity check failed. Recovery copy contains sessions.
+    """
     if not (folder / DB).is_file():
         raise FileNotFoundError(folder / DB)
     with closing(
@@ -57,6 +89,18 @@ def verify(folder, *, read_only=False):
 
 
 def copy_accounts(data, folder):
+    """Copy accounts.
+
+    Args:
+        data (Any): Input data for this operation.
+        folder (Path): Directory containing the operation’s files.
+
+    Returns:
+        None.
+
+    Raises:
+        None.
+    """
     with (
         closing(sqlite3.connect((data / AUTH).as_uri() + "?mode=ro", uri=True)) as src,
         closing(sqlite3.connect(folder / AUTH)) as dest,

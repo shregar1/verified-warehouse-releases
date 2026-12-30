@@ -1,3 +1,20 @@
+"""Test swagger behavior.
+
+Run these cases with python -m unittest tests.scripts.test_swagger.
+
+Class:
+    SwaggerTests: Exercise swagger behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import unittest
 from unittest.mock import patch
 
@@ -9,7 +26,30 @@ from tests.scripts.abstraction import IScriptTest
 
 
 class SwaggerTests(IScriptTest, unittest.TestCase):
+    """Exercise swagger behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_pairing_and_expiry() (None): Verify that pairing and expiry.
+
+    Example:
+        None.
+    """
+
     def test_pairing_and_expiry(self):
+        """Verify that pairing and expiry.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         host = "127.0.0.1:9911"
         now = [0]
         from utilities.hmac import DeviceHMAC

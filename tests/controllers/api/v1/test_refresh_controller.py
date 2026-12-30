@@ -1,3 +1,20 @@
+"""Test refresh controller behavior.
+
+Run these cases with python -m unittest tests.controllers.api.v1.test_refresh_controller.
+
+Class:
+    RefreshControllerTests: Exercise refresh controller behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -12,7 +29,30 @@ from tests.controllers.api.v1.abstraction import IV1ControllerTest
 
 
 class RefreshControllerTests(IV1ControllerTest, TestCase):
+    """Exercise refresh controller behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_header_is_transport_only() (None): Verify that header is transport only.
+
+    Example:
+        None.
+    """
+
     def test_header_is_transport_only(self):
+        """Verify that header is transport only.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         flow = Mock()
         release = Release(id="r1", artifacts={"monthly": "v1"})
         for key, replayed, header in [

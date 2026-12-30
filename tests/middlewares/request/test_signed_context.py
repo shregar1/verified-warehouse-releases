@@ -1,3 +1,20 @@
+"""Test signed context behavior.
+
+Run these cases with python -m unittest tests.middlewares.request.test_signed_context.
+
+Class:
+    SignedContextTests: Exercise signed context behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,7 +35,33 @@ from utilities.tracing import RequestFilter
 
 
 class SignedContextTests(IRequestMiddlewareTest, TestCase):
+    """Exercise signed context behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        setUp() (None): Prepare isolated fixtures for each test.
+        test_rejection_precedes_authentication() (None): Verify that rejection precedes authentication.
+        test_authenticated_context() (None): Verify that authenticated context.
+        test_agent_headers_cannot_fall_back_to_operator() (None): Verify that agent headers cannot fall back to operator.
+
+    Example:
+        None.
+    """
+
     def setUp(self):
+        """Prepare isolated fixtures for each test.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         folder = Path(self.enterContext(TemporaryDirectory()))
         self.device = DeviceHMAC.from_env().issue()
         self.headers = {
@@ -30,6 +73,17 @@ class SignedContextTests(IRequestMiddlewareTest, TestCase):
         )
 
     def test_rejection_precedes_authentication(self):
+        """Verify that rejection precedes authentication.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         forged = self.device[:-1] + ("a" if self.device[-1] != "a" else "b")
         with TestClient(self.app) as client:
             for value in (
@@ -56,9 +110,31 @@ class SignedContextTests(IRequestMiddlewareTest, TestCase):
             )
 
     def test_authenticated_context(self):
+        """Verify that authenticated context.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         captured = []
 
         def inspect(request: Request):
+            """Inspect test signed context.
+
+            Args:
+                request (Request): Incoming request and its scoped state.
+
+            Returns:
+                Any: App state services releases returned to the caller.
+
+            Raises:
+                None.
+            """
             captured.append(
                 (
                     request.state.pre_context,
@@ -132,6 +208,17 @@ class SignedContextTests(IRequestMiddlewareTest, TestCase):
             )
 
     def test_agent_headers_cannot_fall_back_to_operator(self):
+        """Verify that agent headers cannot fall back to operator.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with TestClient(self.app, headers=self.headers) as client:
             for header in ("X-Agent", "X-Agent-Key", "X-MCP-Key"):
                 with self.subTest(header=header):

@@ -120,7 +120,7 @@ and row counts of published tables, SQLite integrity and absence of sessions.
 It does not recompute every product value. The supervisor keeps seven daily
 snapshots and retries backup failures after an hour.
 
-If `backup_ok` is false, inspect the service log. A damaged daily directory
+If `backup_ok` is false, the watchdog withholds its heartbeat. Inspect the service log. A damaged daily directory
 stays in place and blocks replacement. Stop the agent, move that directory
 to a private location outside `backups/` for investigation and restart the
 agent. Confirm that today's snapshot passes before relying on it.

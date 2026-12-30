@@ -1,4 +1,21 @@
-"""Run a deterministic publication race over genuine TPC-H products."""
+"""Run a deterministic publication race over genuine TPC-H products.
+
+Run python -m scripts.demo from the repository root.
+
+Class:
+    None.
+
+Method:
+    main() (None): Run the demo command using the supplied command-line options.
+
+Var:
+    SHARED (str): Named value for shared.
+    SALES (str): Named value for sales.
+    REPORT (str): Named value for report.
+
+Example:
+    None.
+"""
 
 import argparse
 import logging
@@ -14,7 +31,18 @@ REPORT = "monthly_commercial_summary"
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    """Run the demo command using the supplied command-line options.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        AssertionError: The stale candidate became visible.
+    """
+    parser = argparse.ArgumentParser(description=(__doc__ or "").partition("\n")[0])
     parser.add_argument("--db", type=Path, default=Path(".demo/warehouse.duckdb"))
     parser.add_argument("--scale", type=float, default=1)
     args = parser.parse_args()

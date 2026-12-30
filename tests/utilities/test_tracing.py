@@ -1,3 +1,20 @@
+"""Test tracing behavior.
+
+Run these cases with python -m unittest tests.utilities.test_tracing.
+
+Class:
+    TraceTests: Exercise trace behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import logging
 import unittest
 from dataclasses import replace
@@ -16,7 +33,30 @@ from utilities.tracing import RequestFilter
 
 
 class TraceTests(IUtilityTest, unittest.TestCase):
+    """Exercise trace behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_correlation_rollback_retry_and_redaction() (None): Verify that correlation rollback retry and redaction.
+
+    Example:
+        None.
+    """
+
     def test_correlation_rollback_retry_and_redaction(self):
+        """Verify that correlation rollback retry and redaction.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with TemporaryDirectory() as folder:
             w = Warehouse(Path(folder)/"test.duckdb", 0.01)
             try:
@@ -42,6 +82,17 @@ class TraceTests(IUtilityTest, unittest.TestCase):
                     self.assertEqual(request_id.get(), "-")
                     self.assertEqual(len({r.headers["x-request-id"] for r in [ok, error, failure, bad]}), 4)
                     def lines(response):
+                        """Return lines.
+
+                        Args:
+                            response (Response): Response sent to the caller.
+
+                        Returns:
+                            Any: Lines result.
+
+                        Raises:
+                            None.
+                        """
                         return "\n".join(r.getMessage() for r in log.records
                                          if r.urn == response.headers["x-transaction-urn"])
                     self.assertIn("stage=verify outcome=ContractError", lines(error))

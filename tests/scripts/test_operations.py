@@ -1,3 +1,20 @@
+"""Test operations behavior.
+
+Run these cases with python -m unittest tests.scripts.test_operations.
+
+Class:
+    OperationTests: Exercise operation behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import duckdb
 import sqlite3
 import unittest
@@ -13,7 +30,35 @@ from tests.scripts.abstraction import IScriptTest
 
 
 class OperationTests(IScriptTest, unittest.TestCase):
+    """Exercise operation behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        setUp() (None): Prepare isolated fixtures for each test.
+        test_recovery_preserves_users_and_never_revives_sessions() (None): Verify that recovery preserves users and never revives sessions.
+        test_retention_and_same_day_retry() (None): Verify that retention and same day retry.
+        test_incomplete_daily_copy_is_preserved_and_reported() (None): Verify that incomplete daily copy is preserved and reported.
+        test_reuse_checks_marker_and_sessions() (None): Verify that reuse checks marker and sessions.
+        test_reuse_rejects_inconsistent_evidence_even_when_counts_match() (None): Verify that reuse rejects inconsistent evidence even when counts match.
+
+    Example:
+        None.
+    """
+
     def setUp(self):
+        """Prepare isolated fixtures for each test.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         data = self.root / "data"
         data.mkdir()
@@ -23,6 +68,17 @@ class OperationTests(IScriptTest, unittest.TestCase):
         self.copies = self.root / "backups"
 
     def test_recovery_preserves_users_and_never_revives_sessions(self):
+        """Verify that recovery preserves users and never revives sessions.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with self.accounts.connection() as db:
             db.execute("INSERT INTO users (id,username,user_type_id,salt,verifier) VALUES (1, 'alice', 1, X'00', X'00')")
             db.execute("INSERT INTO sessions (digest,user_id,expires) VALUES (X'01', 1, 9999999999)")
@@ -41,6 +97,17 @@ class OperationTests(IScriptTest, unittest.TestCase):
         self.assertEqual(verify(folder), self.release)
 
     def test_retention_and_same_day_retry(self):
+        """Verify that retention and same day retry.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for day in range(1, 9):
             backup(self.root, f"2026-12-{day:02}")
         self.assertEqual(len(list(self.copies.iterdir())), 7)
@@ -54,6 +121,17 @@ class OperationTests(IScriptTest, unittest.TestCase):
         self.assertEqual(verify(folder), self.release)
 
     def test_incomplete_daily_copy_is_preserved_and_reported(self):
+        """Verify that incomplete daily copy is preserved and reported.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         backup(self.root, "2026-12-01")
         folder = self.copies / "2026-12-02"
         folder.mkdir()
@@ -63,6 +141,17 @@ class OperationTests(IScriptTest, unittest.TestCase):
         self.assertEqual(verify(self.copies / "2026-12-01"), self.release)
 
     def test_reuse_checks_marker_and_sessions(self):
+        """Verify that reuse checks marker and sessions.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         folder = self.copies / "2026-12-01"
         backup(self.root, folder.name)
         marker = folder / "release.txt"
@@ -78,6 +167,17 @@ class OperationTests(IScriptTest, unittest.TestCase):
             backup(self.root, folder.name)
 
     def test_reuse_rejects_inconsistent_evidence_even_when_counts_match(self):
+        """Verify that reuse rejects inconsistent evidence even when counts match.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for day, change in enumerate((
             "source='other'",
             """inputs='{"line_financials":"missing"}'""",

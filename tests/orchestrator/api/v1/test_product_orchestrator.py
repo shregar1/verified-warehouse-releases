@@ -1,3 +1,20 @@
+"""Test product orchestrator behavior.
+
+Run these cases with python -m unittest tests.orchestrator.api.v1.test_product_orchestrator.
+
+Class:
+    ProductOrchestratorTests: Exercise product orchestrator behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -8,7 +25,30 @@ from tests.orchestrator.api.v1.abstraction import IV1OrchestratorTest
 
 
 class ProductOrchestratorTests(IV1OrchestratorTest, TestCase):
+    """Exercise product orchestrator behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_count_and_sample_use_same_reader() (None): Verify that count and sample use same reader.
+
+    Example:
+        None.
+    """
+
     def test_count_and_sample_use_same_reader(self):
+        """Verify that count and sample use same reader.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         service = Mock()
         reader = service.product_reader.return_value
         reader.release.id = "published"

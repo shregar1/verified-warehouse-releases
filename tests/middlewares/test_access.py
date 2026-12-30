@@ -1,9 +1,27 @@
+"""Test access behavior.
+
+Run these cases with python -m unittest tests.middlewares.test_access.
+
+Class:
+    AccessTests: Exercise access behavior.
+
+Method:
+    bearer(token) (dict): Return bearer.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 import os
 import sqlite3
 import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Lock
 from unittest.mock import Mock, patch
 
 from app import Application
@@ -15,29 +33,106 @@ from tests.middlewares.abstraction import IMiddlewareTest
 
 
 def bearer(token):
+    """Return bearer.
+
+    Args:
+        token (Any): Token associated with the operation.
+
+    Returns:
+        dict: Bearer result.
+
+    Raises:
+        None.
+    """
     return {"Authorization": f"Bearer {token}"}
 
 
 class AccessTests(IMiddlewareTest, unittest.TestCase):
+    """Exercise access behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        setUp() (None): Prepare isolated fixtures for each test.
+        start() (Any): Start access tests.
+        login(client) (Any): Return login for AccessTests.
+        test_fail_closed_and_separate_roles() (None): Verify that fail closed and separate roles.
+        test_session_storage_reopen_logout_expiry_and_removal() (None): Verify that session storage reopen logout expiry and removal.
+        test_operator_and_invalid_login() (None): Verify that operator and invalid login.
+        test_size_limits() (None): Verify that size limits.
+        test_rolling_budgets_and_retry() (None): Verify that rolling budgets and retry.
+        test_errors_and_health_hide_internals() (None): Verify that errors and health hide internals.
+
+    Example:
+        None.
+    """
+
     def setUp(self):
+        """Prepare isolated fixtures for each test.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         folder = self.enterContext(TemporaryDirectory())
-        self.warehouse = Mock(path=str(Path(folder) / "db"))
+        self.warehouse = Mock(
+            path=str(Path(folder) / "db"), admission_lock=Lock(), active_refreshes=set(), batch_full=False
+        )
         self.clock = Mock(return_value=0)
         self.client = self.start()
         self.admin = bearer("operator")
         self.user = {"username": "test.user", "password": "local test only!"}
 
     def start(self):
+        """Start access tests.
+
+        Args:
+            None.
+
+        Returns:
+            Any: Start result for AccessTests.
+
+        Raises:
+            None.
+        """
         return self.enterContext(TestClient(Application(self.warehouse, "read", "operator", clock=self.clock),
                                             raise_server_exceptions=False))
 
     def login(self, client):
+        """Return login for AccessTests.
+
+        Args:
+            client (Any): Client used to communicate with the underlying service.
+
+        Returns:
+            Any: Login result for AccessTests.
+
+        Raises:
+            None.
+        """
         response = client.post("/auth/login", json=self.user)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["cache-control"], "no-store")
         return response.json()["data"]["access_token"]
 
     def test_fail_closed_and_separate_roles(self):
+        """Verify that fail closed and separate roles.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for token in (None, " ", " operator "):
             with self.assertRaises(ValueError):
                 Application(self.warehouse, token, "operator")
@@ -49,6 +144,17 @@ class AccessTests(IMiddlewareTest, unittest.TestCase):
         self.assertEqual(self.client.post("/auth/logout", headers=self.admin).status_code, 400)
 
     def test_session_storage_reopen_logout_expiry_and_removal(self):
+        """Verify that session storage reopen logout expiry and removal.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         response = self.client.post("/auth/users", headers=self.admin, json=self.user)
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["data"], {"username": self.user["username"], "role": "reader"})
@@ -74,6 +180,17 @@ class AccessTests(IMiddlewareTest, unittest.TestCase):
         self.assertEqual(self.client.get("/auth/me", headers=other).status_code, 401)
 
     def test_operator_and_invalid_login(self):
+        """Verify that operator and invalid login.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         account = {**self.user, "role": "operator"}
         self.assertEqual(self.client.post("/auth/users", headers=self.admin, json=account).status_code, 201)
         wrong = self.client.post("/auth/login", json={**self.user, "password": "not the password"})
@@ -86,6 +203,17 @@ class AccessTests(IMiddlewareTest, unittest.TestCase):
         self.assertEqual(self.client.post("/auth/users", headers=auth, json=self.user).status_code, 409)
 
     def test_size_limits(self):
+        """Verify that size limits.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for content in (b"x" * (MAX_BODY + 1), iter([b" " * MAX_BODY, b"{}"])):
             response = self.client.post("/refresh", headers={**self.admin, "Content-Type": "application/json"},
                                         content=content)
@@ -97,6 +225,17 @@ class AccessTests(IMiddlewareTest, unittest.TestCase):
         self.warehouse.prune.assert_not_called()
 
     def test_rolling_budgets_and_retry(self):
+        """Verify that rolling budgets and retry.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.warehouse.publish.return_value = Mock(id="ok", artifacts={})
         for _ in range(10):
             self.assertEqual(self.client.post("/refresh", json={}, headers=self.admin).status_code, 200)
@@ -111,6 +250,17 @@ class AccessTests(IMiddlewareTest, unittest.TestCase):
         self.assertEqual(self.client.post("/refresh", json={}, headers=self.admin).status_code, 200)
 
     def test_errors_and_health_hide_internals(self):
+        """Verify that errors and health hide internals.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         private = "internal-private-value"
         self.warehouse.reader.side_effect = PublicationError(private)
         self.warehouse.prune.side_effect = ContractError(private)

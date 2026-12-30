@@ -1,3 +1,20 @@
+"""Test layer inheritance behavior.
+
+Run these cases with python -m unittest tests.abstractions.test_layer_inheritance.
+
+Class:
+    LayerInheritanceTests: Exercise layer inheritance behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 from importlib import import_module
 from pathlib import Path
 from unittest import TestCase
@@ -18,7 +35,32 @@ from tests.abstractions.abstraction import IAbstractionTest
 
 
 class LayerInheritanceTests(IAbstractionTest, TestCase):
+    """Exercise layer inheritance behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        test_concrete_layers_share_request_context() (None): Verify that concrete layers share request context.
+        test_interfaces_are_exported_and_follow_parent_packages() (None): Verify that interfaces are exported and follow parent packages.
+        test_request_urn_does_not_replace_storage_urn() (None): Verify that request urn does not replace storage urn.
+
+    Example:
+        None.
+    """
+
     def test_concrete_layers_share_request_context(self):
+        """Verify that concrete layers share request context.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for name, classes in (
             ("Factory", (ModelFactory, RepositoryFactory)),
             ("Service", (ReleaseService,)),
@@ -44,6 +86,17 @@ class LayerInheritanceTests(IAbstractionTest, TestCase):
                     self.assertTrue(issubclass(concrete, interface), concrete)
 
     def test_interfaces_are_exported_and_follow_parent_packages(self):
+        """Verify that interfaces are exported and follow parent packages.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         root = Path(__file__).resolve().parents[2]
         for folder in root.iterdir():
             if not (folder / "__init__.py").is_file() or folder.name == "abstractions":
@@ -75,6 +128,17 @@ class LayerInheritanceTests(IAbstractionTest, TestCase):
                         )
 
     def test_request_urn_does_not_replace_storage_urn(self):
+        """Verify that request urn does not replace storage urn.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         row = Record()
         original = row.urn
         token = request_id.set("current-request")

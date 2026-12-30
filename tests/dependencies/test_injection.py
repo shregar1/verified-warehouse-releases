@@ -1,3 +1,20 @@
+"""Test injection behavior.
+
+Run these cases with python -m unittest tests.dependencies.test_injection.
+
+Class:
+    InjectionTests: Exercise injection behavior.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    None.
+"""
+
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -17,14 +34,65 @@ from tests.dependencies.abstraction import IDependencyTest
 
 
 class InjectionTests(IDependencyTest, TestCase):
+    """Exercise injection behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        application() (Application): Return application for InjectionTests.
+        test_multiple_services_are_ordered_and_overridable() (None): Verify that multiple services are ordered and overridable.
+        test_dto_dependency_matches_registry_and_can_be_overridden() (None): Verify that dto dependency matches registry and can be overridden.
+        test_error_mapping_and_retry_header() (None): Verify that error mapping and retry header.
+        test_middleware_order_and_application_isolation() (None): Verify that middleware order and application isolation.
+        test_unknown_bindings_are_rejected() (None): Verify that unknown bindings are rejected.
+
+    Example:
+        None.
+    """
+
     def application(self):
+        """Return application for InjectionTests.
+
+        Args:
+            None.
+
+        Returns:
+            Application: Application result for InjectionTests.
+
+        Raises:
+            None.
+        """
         root = Path(self.enterContext(TemporaryDirectory()))
         return Application(Mock(path=str(root / "warehouse")), "read", "operate")
 
     def test_multiple_services_are_ordered_and_overridable(self):
+        """Verify that multiple services are ordered and overridable.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         seen = []
 
         def build(first, second):
+            """Build test injection.
+
+            Args:
+                first (Any): First.
+                second (Any): Second.
+
+            Returns:
+                Any: Instance returned to the caller.
+
+            Raises:
+                None.
+            """
             instance = HealthOrchestrator(first)
             seen.append((first, second, instance))
             return instance
@@ -46,6 +114,17 @@ class InjectionTests(IDependencyTest, TestCase):
                 OrchestratorFactory.get_instance("health", override)
 
     def test_dto_dependency_matches_registry_and_can_be_overridden(self):
+        """Verify that dto dependency matches registry and can be overridden.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for api in APIS:
             self.assertIs(DTODependency(api.operation_id)(), api.response_model)
         app = self.application()
@@ -60,6 +139,17 @@ class InjectionTests(IDependencyTest, TestCase):
         )
 
     def test_error_mapping_and_retry_header(self):
+        """Verify that error mapping and retry header.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         app = self.application()
         service = Mock()
         service.health.side_effect = RateLimited(retry_after=13)
@@ -72,6 +162,17 @@ class InjectionTests(IDependencyTest, TestCase):
         self.assertNotIn("private", ExceptionDependency.resolve(ApplicationError("private")).detail)
 
     def test_middleware_order_and_application_isolation(self):
+        """Verify that middleware order and application isolation.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         a, b = self.application(), self.application()
         self.assertEqual([m.cls for m in a.user_middleware], [RequestContextMiddleware, Access])
         self.assertIsNot(releases.resolve(a.state.services), releases.resolve(b.state.services))
@@ -81,6 +182,17 @@ class InjectionTests(IDependencyTest, TestCase):
             )
 
     def test_unknown_bindings_are_rejected(self):
+        """Verify that unknown bindings are rejected.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         services = self.application().state.services
         with self.assertRaises(KeyError):
             ServiceDependency("build").resolve(services)

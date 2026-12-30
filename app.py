@@ -1,3 +1,23 @@
+"""Assemble the FastAPI routes, middleware and application-scoped providers.
+
+Instantiate Application with the resources for one deployment. Importing this module does not start an HTTP server.
+
+Class:
+    Application: Assemble the FastAPI routes, middleware and application-scoped providers.
+
+Method:
+    None.
+
+Var:
+    None.
+
+Example:
+    >>> from app import Application
+    >>> from inspect import signature
+    >>> 'warehouse' in signature(Application).parameters
+    True
+"""
+
 from contextlib import asynccontextmanager
 from time import monotonic
 
@@ -27,7 +47,20 @@ from services.warehouse import Warehouse
 
 
 class Application(FastAPI):
-    """Configure a single warehouse API with independent services and routes."""
+    """Assemble the FastAPI routes, middleware and application-scoped providers.
+
+    Attributes:
+        None.
+
+    Methods:
+        None.
+
+    Example:
+        >>> from app import Application
+        >>> from inspect import signature
+        >>> 'warehouse' in signature(Application).parameters
+        True
+    """
 
     @ILayer.step(__name__, "application.create")
     def __init__(
@@ -39,6 +72,21 @@ class Application(FastAPI):
         clock=monotonic,
         policy=None,
     ):
+        """Configure application resources, request handling and route registration.
+
+        Args:
+            warehouse (Warehouse): Owner of the warehouse connection and publication state.
+            token (Any): Token associated with the operation.
+            operator_token (str | None): Credential for privileged warehouse operations.
+            clock (Callable): Time source used to evaluate expiry or elapsed time.
+            policy (Any): Policy.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: Controller and API registries disagree.
+        """
         tokens = service_tokens(token, operator_token)
         policy = policy or SecurityPolicy.from_env()
         device_signer = UtilityDependency("device_hmac").get().from_env(production=policy.production)
@@ -73,6 +121,17 @@ class Application(FastAPI):
 
         @asynccontextmanager
         async def lifespan(_app):
+            """Manage application startup and release resources during shutdown.
+
+            Args:
+                _app (Any): App.
+
+            Returns:
+                Iterator: Values yielded during lifespan.
+
+            Raises:
+                None.
+            """
             try:
                 yield
             finally:
@@ -88,15 +147,39 @@ class Application(FastAPI):
             openapi_url=None if policy.production else "/openapi.json",
         )
         self.state.services = services
+        self.state.repository_factory = factory
         self._register_error_handlers()
         for controller in CONTROLLERS:
             controller.register(self.router)
         self._configure_openapi(routes)
 
     def _register_error_handlers(self):
+        """Translate request and application failures into the API response format.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         @self.exception_handler(RequestValidationError)
         async def invalid_request(request, error):
             # Validation errors can contain the submitted password or entire request.
+            """Translate input validation failures into a client-safe error response.
+
+            Args:
+                request (Request): Incoming request and its scoped state.
+                error (Any): Failure to report or translate.
+
+            Returns:
+                Any: Invalid request result.
+
+            Raises:
+                None.
+            """
             return failure(
                 request.scope, ExceptionDependency.create(HTTPException, 422, "Invalid request")
             )
@@ -104,11 +187,35 @@ class Application(FastAPI):
         @self.exception_handler(HTTPException)
         @self.exception_handler(ApplicationError)
         async def expected_error(request, error):
+            """Map a known exception to its declared HTTP response.
+
+            Args:
+                request (Request): Incoming request and its scoped state.
+                error (Any): Failure to report or translate.
+
+            Returns:
+                Any: Expected error result.
+
+            Raises:
+                None.
+            """
             return failure(request.scope, error)
 
         @self.exception_handler(Exception)
         async def internal_error(request, error):
             # Starlette invokes this outer handler after the request middleware has unwound.
+            """Hide unexpected failure details behind a generic server error.
+
+            Args:
+                request (Request): Incoming request and its scoped state.
+                error (Any): Failure to report or translate.
+
+            Returns:
+                Any: Internal error result.
+
+            Raises:
+                None.
+            """
             with bind_context(request.scope["state"]):
                 return failure(
                     request.scope,
@@ -118,10 +225,27 @@ class Application(FastAPI):
 
     def _configure_openapi(self, routes):
         # Middleware enforces credentials before parsing, including on documentation routes.
+        """Describe request headers and authentication in the generated OpenAPI document.
+
+        Args:
+            routes (Any): Operations registered with the application.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         schema = self.openapi()
+        # Keep internal Python interface inventories out of the public API contract.
+        for model in schema["components"].get("schemas", {}).values():
+            if "\n\nAttributes:\n" in model.get("description", ""):
+                model.pop("description")
         schema["components"]["securitySchemes"] = {"Bearer": {"type": "http", "scheme": "bearer"}}
         for path, operations in schema["paths"].items():
             for method, operation in operations.items():
+                if "\n\nArgs:\n" in operation.get("description", ""):
+                    operation.pop("description")
                 operation.setdefault("parameters", []).extend(header_parameters())
                 if routes.roles[method.upper(), path] is not Role.PUBLIC:
                     operation["security"] = [{"Bearer": []}]

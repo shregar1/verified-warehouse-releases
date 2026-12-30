@@ -1,4 +1,28 @@
-"""Create storage columns atomically. Avoid volatile ALTER defaults during WAL replay."""
+"""Create storage columns atomically. Avoid volatile ALTER defaults during WAL replay.
+
+Import initialize_catalog, migrate, FIELDS from migrations.records.
+
+Class:
+    None.
+
+Method:
+    initialize_catalog(connection) (None): Create or migrate catalog tables and initialize the publication slot.
+    migrate(connection) (None): Add missing record metadata to source tables and stored product versions.
+
+Var:
+    FIELDS (Any): Named value for fields.
+    BUSINESS (Any): Named value for business.
+    CATALOG (dict): Named value for catalog.
+    SOURCE (set): Named value for source.
+    COMMON (str): Named value for common.
+    PRODUCT_FIELDS (str): Named value for product fields.
+
+Example:
+    >>> from migrations.records import initialize_catalog
+    >>> from inspect import signature
+    >>> 'connection' in signature(initialize_catalog).parameters
+    True
+"""
 
 import re
 
@@ -37,6 +61,17 @@ PRODUCT_FIELDS = """
 
 @IMigration.step(__name__, "migrations.catalog")
 def initialize_catalog(connection):
+    """Create or migrate catalog tables and initialize the publication slot.
+
+    Args:
+        connection (Connection): Open database connection for this unit of work.
+
+    Returns:
+        None.
+
+    Raises:
+        None.
+    """
     for table, (fields, ddl) in CATALOG.items():
         existing = connection.execute(
             """
@@ -58,6 +93,17 @@ def initialize_catalog(connection):
 
 @IMigration.step(__name__, "migrations.record_columns")
 def migrate(connection):
+    """Add missing record metadata to source tables and stored product versions.
+
+    Args:
+        connection (Connection): Open database connection for this unit of work.
+
+    Returns:
+        None.
+
+    Raises:
+        ValueError: Incomplete warehouse record fields.
+    """
     catalog = connection.execute("""
         SELECT table_name, list(column_name) FROM duckdb_columns()
         WHERE database_name = current_database() AND schema_name = 'main'

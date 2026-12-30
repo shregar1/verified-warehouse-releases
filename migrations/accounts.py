@@ -1,4 +1,25 @@
-"""Upgrade a local account database in one transaction with foreign keys enabled."""
+"""Upgrade a local account database in one transaction with foreign keys enabled.
+
+Import migrate, NOW, COMMON from migrations.accounts.
+
+Class:
+    None.
+
+Method:
+    migrate(db) (None): Bring the identity schema and existing account records up to date.
+
+Var:
+    NOW (str): Named value for now.
+    COMMON (str): Named value for common.
+    TABLES (dict): Named value for tables.
+    TYPES (tuple): Named value for types.
+
+Example:
+    >>> from migrations.accounts import migrate
+    >>> from inspect import signature
+    >>> 'db' in signature(migrate).parameters
+    True
+"""
 
 from migrations.abstraction import IMigration
 
@@ -35,6 +56,17 @@ TYPES = (
 
 @IMigration.step(__name__, "migrations.accounts")
 def migrate(db):
+    """Bring the identity schema and existing account records up to date.
+
+    Args:
+        db (Any): Db.
+
+    Returns:
+        None.
+
+    Raises:
+        ValueError: Invalid account relationships.
+    """
     db.execute("BEGIN IMMEDIATE")
     legacy = []
     sequence = None

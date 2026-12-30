@@ -1,4 +1,27 @@
-"""One inherited logging contract. Shared instances never store request state."""
+"""One inherited logging contract. Shared instances never store request state.
+
+Extend ILayer when adding implementations to abstractions.
+
+Class:
+    ILayer: Define the shared layer contract.
+
+Method:
+    log_fields() (dict): Only expose URNs, the verified role and masked client values to log sinks.
+    configure_layer_logging() (None): Route Loguru events into the existing private service log once at startup.
+
+Var:
+    request_id (ContextVar): Internal identifier for the current request.
+    reference_urn (ContextVar): Correlation value supplied by the caller.
+    request_fields (ContextVar): Request fields.
+    actor (ContextVar): Principal performing the operation.
+    LOG_FIELDS (tuple): Named value for log fields.
+
+Example:
+    >>> from abstractions.abstraction import ILayer
+    >>> from inspect import signature
+    >>> 'channel' in signature(ILayer.bound_logger).parameters
+    True
+"""
 
 import logging
 from abc import ABC
@@ -28,7 +51,17 @@ LOG_FIELDS = (
 
 
 def log_fields():
-    """Only expose URNs, the verified role and masked client values to log sinks."""
+    """Only expose URNs, the verified role and masked client values to log sinks.
+
+    Args:
+        None.
+
+    Returns:
+        dict: Log fields result.
+
+    Raises:
+        None.
+    """
     from dependencies.utility import identity_masker
 
     log_identity = identity_masker()
@@ -50,12 +83,33 @@ def log_fields():
 
 
 def configure_layer_logging():
-    """Route Loguru events into the existing private service log once at startup."""
+    """Route Loguru events into the existing private service log once at startup.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        None.
+    """
     global _bridge
     if _bridge is not None:
         return
 
     def forward(message):
+        """Forward abstraction.
+
+        Args:
+            message (Any): Message associated with the operation.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         record = message.record
         fields = record["extra"]
         logging.getLogger(fields["channel"]).log(
@@ -78,37 +132,148 @@ def configure_layer_logging():
 
 
 class ILayer(ABC):
+    """Define the shared layer contract.
+
+    Attributes:
+        request_urn (Any): Correlation value assigned to this request.
+        request_context (Any): Request context bound to the current execution.
+        request_reference_id (Any): Identifier for the request reference.
+        request_idempotency_key (Any): Read the optional retry key associated with this request.
+        request_device_fingerprint (Any): Read the verified device identity associated with this request.
+        logger (Any): Logger for events emitted by this module.
+
+    Methods:
+        bound_logger(channel) (Any): Attach the channel, parent operation and correlation fields to a logger.
+        step(channel, operation, *, model=None) (Iterator): Record the start, outcome and elapsed time of a nested operation.
+
+    Example:
+        >>> from abstractions.abstraction import ILayer
+        >>> from inspect import signature
+        >>> 'channel' in signature(ILayer.bound_logger).parameters
+        True
+    """
+
     @property
     def request_urn(self):
+        """Read the transaction URN bound to the current execution context.
+
+        Args:
+            None.
+
+        Returns:
+            Any: Request urn result for ILayer.
+
+        Raises:
+            None.
+        """
         return request_id.get()
 
     @property
     def request_context(self):
+        """Return the request context currently bound to this execution.
+
+        Args:
+            None.
+
+        Returns:
+            Any: Request context result for ILayer.
+
+        Raises:
+            None.
+        """
         return request_fields.get().get("request_context")
 
     @property
     def request_reference_id(self):
+        """Read the caller’s reference from the current request context.
+
+        Args:
+            None.
+
+        Returns:
+            Any: Request reference id result for ILayer.
+
+        Raises:
+            None.
+        """
         return reference_urn.get()
 
     @property
     def request_idempotency_key(self):
+        """Read the optional retry key associated with this request.
+
+        Args:
+            None.
+
+        Returns:
+            Any: Request idempotency key result for ILayer.
+
+        Raises:
+            None.
+        """
         return request_fields.get().get("idempotency_key")
 
     @property
     def request_device_fingerprint(self):
+        """Read the verified device identity associated with this request.
+
+        Args:
+            None.
+
+        Returns:
+            Any: Request device fingerprint result for ILayer.
+
+        Raises:
+            None.
+        """
         return request_fields.get().get("device_fingerprint")
 
     @property
     def logger(self):
+        """Bind the current request and component to the logger.
+
+        Args:
+            None.
+
+        Returns:
+            Any: Logger result for ILayer.
+
+        Raises:
+            None.
+        """
         return self.bound_logger(type(self).__name__)
 
     @staticmethod
     def bound_logger(channel):
+        """Attach the channel, parent operation and correlation fields to a logger.
+
+        Args:
+            channel (Any): Channel.
+
+        Returns:
+            Any: Bound logger result for ILayer.
+
+        Raises:
+            None.
+        """
         return logger.bind(**log_fields(), parent=_parent.get(), channel=channel)
 
     @staticmethod
     @contextmanager
     def step(channel, operation, *, model=None):
+        """Record the start, outcome and elapsed time of a nested operation.
+
+        Args:
+            channel (Any): Channel.
+            operation (Any): Operation.
+            model (type | None): Model type used to represent stored records.
+
+        Returns:
+            Iterator: Values yielded during step.
+
+        Raises:
+            None.
+        """
         reset = request_id.set(uuid4().hex) if request_id.get() == "-" else None
         parent = _parent.get()
         token = _parent.set(operation)
@@ -117,6 +282,18 @@ class ILayer(ABC):
         detail = f" model={model}" if model is not None else ""
 
         def emit(level, message):
+            """Emit abstraction.
+
+            Args:
+                level (Any): Level.
+                message (Any): Message associated with the operation.
+
+            Returns:
+                None.
+
+            Raises:
+                None.
+            """
             if _bridge is None:
                 # Library callers control their own logging configuration.
                 logging.getLogger(channel).log(

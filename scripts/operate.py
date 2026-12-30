@@ -1,4 +1,24 @@
-"""Supervise one private, loopback-only warehouse under macOS launchd."""
+"""Supervise one private, loopback-only warehouse under macOS launchd.
+
+Import backup, probe, supervise from scripts.operate.
+
+Class:
+    None.
+
+Method:
+    backup(root, day) (None): Only called when the child is stopped. Publish by renaming on the same volume.
+    probe(reader, operator, *, fingerprint) (Any): Verify health, anonymous denial, operator identity and the published release.
+    supervise(root) (None): Start the warehouse worker and coordinate probes, backups and shutdown.
+
+Var:
+    LOCAL (Any): Named value for local.
+
+Example:
+    >>> from scripts.operate import backup
+    >>> from inspect import signature
+    >>> 'root' in signature(backup).parameters
+    True
+"""
 
 import fcntl
 import json
@@ -28,7 +48,18 @@ LOCAL = build_opener(ProxyHandler({}))
 
 
 def backup(root, day):
-    """Only called when the child is stopped. Publish by renaming on the same volume."""
+    """Only called when the child is stopped. Publish by renaming on the same volume.
+
+    Args:
+        root (Path): Base directory for related files.
+        day (Any): Day.
+
+    Returns:
+        None.
+
+    Raises:
+        ValueError: Backup release marker does not match the active release.
+    """
     data, copies = root / "data", root / "backups"
     copies.mkdir(mode=0o700, exist_ok=True)
     target = copies / day
@@ -58,20 +89,44 @@ def backup(root, day):
 
 
 def probe(reader, operator, *, fingerprint):
+    """Verify health, anonymous denial, operator identity and the published release.
+
+    Args:
+        reader (Any): Reader.
+        operator (Any): Operator.
+        fingerprint (str): Fingerprint.
+
+    Returns:
+        Any: Probe result.
+
+    Raises:
+        ValueError: Unexpected health response. Anonymous release read succeeded. Operator credential rejected.
+    """
     context = local_tls()
     scheme = "https" if context else "http"
     opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context)) if context else LOCAL
 
     def get(path, token=None):
+        """Get operate.
+
+        Args:
+            path (str | Path): Location of the target resource.
+            token (Any): Token associated with the operation.
+
+        Returns:
+            Any: Get result.
+
+        Raises:
+            ValueError: Invalid API response.
+        """
         headers = {"Authorization": "Bearer " + token} if token else {}
         headers["X-Device-Fingerprint"] = fingerprint
         headers["X-Reference-ID"] = uuid4().hex
         request = Request(f"{scheme}://127.0.0.1:8000" + path, headers=headers)
         with opener.open(request, timeout=5) as response:
             body = json.load(response)
-            if body.get("status") != "SUCCESS" or body["transactionUrn"] != response.headers.get(
-                "X-Transaction-URN"
-            ):
+            urn = response.headers.get("X-Transaction-URN")
+            if not urn or body.get("status") != "SUCCESS" or body.get("transactionUrn") != urn:
                 raise ValueError("Invalid API response")
             return body["data"]
 
@@ -91,6 +146,20 @@ def probe(reader, operator, *, fingerprint):
 
 
 def supervise(root):
+    """Start the warehouse worker and coordinate probes, backups and shutdown.
+
+    Args:
+        root (Path): Base directory for related files.
+
+    Returns:
+        None.
+
+    Raises:
+        PermissionError: Credentials must be owner-only.
+        ValueError: Missing operator credentials.
+        FileNotFoundError: Restore both databases before starting the service.
+        RuntimeError: Server exited with child.returncode. Failed three consecutive readiness checks.
+    """
     stopping = Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stopping.set())

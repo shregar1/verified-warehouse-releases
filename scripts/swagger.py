@@ -1,4 +1,27 @@
-"""Short-lived, paired Swagger UI for the local Alpha operator."""
+"""Short-lived, paired Swagger UI for the local Alpha operator.
+
+Import forward, create_ui, ROOT from scripts.swagger.
+
+Class:
+    None.
+
+Method:
+    forward(method, path, body, auth, context_headers) (Response): Forward swagger.
+    create_ui(operator, host, code, clock=..., *, fingerprint=None) (Any): Create ui.
+
+Var:
+    ROOT (Any): Named value for root.
+    ASSETS (Any): Named value for assets.
+    logger (Logger): Logger for events emitted by this module.
+    PAGE (str): Named value for page.
+    CLIENT (str): Named value for client.
+
+Example:
+    >>> from scripts.swagger import forward
+    >>> from inspect import signature
+    >>> 'method' in signature(forward).parameters
+    True
+"""
 
 import http.client
 import json
@@ -90,6 +113,21 @@ if (sessionStorage.getItem('alpha-session')) start(sessionStorage.getItem('alpha
 
 
 def forward(method, path, body, auth, context_headers):
+    """Forward swagger.
+
+    Args:
+        method (str): HTTP verb for the operation.
+        path (str | Path): Location of the target resource.
+        body (Any): Payload supplied by the caller.
+        auth (Any): Auth.
+        context_headers (Any): Context headers.
+
+    Returns:
+        Response: Forward result.
+
+    Raises:
+        None.
+    """
     context = local_tls()
     connection = (
         http.client.HTTPSConnection("127.0.0.1", 8000, timeout=120, context=context)
@@ -123,6 +161,21 @@ def forward(method, path, body, auth, context_headers):
 
 
 def create_ui(operator, host, code, clock=monotonic, *, fingerprint=None):
+    """Create ui.
+
+    Args:
+        operator (Any): Operator.
+        host (str): Host.
+        code (Any): Machine-readable code.
+        clock (Callable): Time source used to evaluate expiry or elapsed time.
+        fingerprint (str | None): Fingerprint.
+
+    Returns:
+        Any: Ui returned to the caller.
+
+    Raises:
+        None.
+    """
     device = fingerprint or UtilityDependency("device_hmac").get().from_env().issue()
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     session = secrets.token_urlsafe(32)
@@ -132,6 +185,18 @@ def create_ui(operator, host, code, clock=monotonic, *, fingerprint=None):
 
     @app.middleware("http")
     async def protect(request, call_next):
+        """Protect swagger.
+
+        Args:
+            request (Request): Incoming request and its scoped state.
+            call_next (Callable): Next handler in the middleware chain.
+
+        Returns:
+            Any | Response: Protect result.
+
+        Raises:
+            None.
+        """
         headers = request.headers
         if headers.get("host") != host or headers.get("origin", "http://" + host) != "http://" + host:
             return Response(status_code=403, headers=security_headers(request.scope))
@@ -149,19 +214,63 @@ def create_ui(operator, host, code, clock=monotonic, *, fingerprint=None):
 
     @app.get("/docs")
     async def docs():
+        """Return docs.
+
+        Args:
+            None.
+
+        Returns:
+            HTMLResponse: Docs result.
+
+        Raises:
+            None.
+        """
         return HTMLResponse(PAGE)
 
     @app.get("/client.js")
     async def client():
+        """Return client.
+
+        Args:
+            None.
+
+        Returns:
+            Response: Client result.
+
+        Raises:
+            None.
+        """
         return Response(CLIENT, media_type="text/javascript")
 
     @app.get("/swagger-ui-bundle.js")
     @app.get("/swagger-ui.css")
     async def asset(request: Request):
+        """Return asset.
+
+        Args:
+            request (Request): Incoming request and its scoped state.
+
+        Returns:
+            FileResponse: Asset result.
+
+        Raises:
+            None.
+        """
         return FileResponse(ASSETS / request.url.path[1:])
 
     @app.post("/pair")
     async def pair(request: Request):
+        """Pair swagger.
+
+        Args:
+            request (Request): Incoming request and its scoped state.
+
+        Returns:
+            Response: Pair result.
+
+        Raises:
+            HTTPException: The operation reports HTTP exception.
+        """
         nonlocal attempts, paired
         attempts += 1
         if (
@@ -178,6 +287,18 @@ def create_ui(operator, host, code, clock=monotonic, *, fingerprint=None):
 
     @app.api_route("/{path:path}", methods=["GET", "POST", "DELETE"])
     async def proxy(path: str, request: Request):
+        """Proxy swagger.
+
+        Args:
+            path (str): Location of the target resource.
+            request (Request): Incoming request and its scoped state.
+
+        Returns:
+            Any: Response returned to the caller.
+
+        Raises:
+            HTTPException: The operation reports HTTP exception. When error evaluates to true. When len(body) + len(chunk) > MAX_BODY evaluates to true. When the underlying operation raises (OSError, http.client.HTTPException).
+        """
         if (
             not paired
             or clock() - started >= 3600

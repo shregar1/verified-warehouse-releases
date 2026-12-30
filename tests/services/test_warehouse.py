@@ -1,3 +1,20 @@
+"""Test warehouse behavior.
+
+Run these cases with python -m unittest tests.services.test_warehouse.
+
+Class:
+    WarehouseTests: Exercise warehouse behavior.
+
+Method:
+    None.
+
+Var:
+    HERE (Any): Project root used to launch child processes.
+
+Example:
+    None.
+"""
+
 import duckdb
 import gc
 import json
@@ -26,7 +43,66 @@ HERE = Path(__file__).resolve().parents[2]  # child processes import the project
 
 
 class WarehouseTests(IServiceTest, unittest.TestCase):
+    """Exercise warehouse behavior.
+
+    Attributes:
+        None.
+
+    Methods:
+        setUp() (None): Prepare isolated fixtures for each test.
+        reopen() (Any): Return reopen for WarehouseTests.
+        test_stale_dependency_race_recovers_and_reader_stays_pinned() (None): Verify that stale dependency race recovers and reader stays pinned.
+        test_independent_squads_have_concurrent_transactions() (None): Verify that independent squads have concurrent transactions.
+        test_failed_contract_keeps_previous_release() (None): Verify that failed contract keeps previous release.
+        test_interrupted_build_recovers_after_reopen() (None): Verify that interrupted build recovers after reopen.
+        test_process_exit_before_publish_keeps_previous_release() (None): Verify that process exit before publish keeps previous release.
+        test_unverified_artifact_cannot_publish() (None): Verify that unverified artifact cannot publish.
+        test_invalid_scale_never_opens_database() (None): Verify that invalid scale never opens database.
+        test_competing_publishers_have_one_winner() (None): Verify that competing publishers have one winner.
+        test_failure_after_pointer_update_rolls_back_release() (None): Verify that failure after pointer update rolls back release.
+        test_contract_upgrade_rebuilds_impacted_products() (None): Verify that contract upgrade rebuilds impacted products.
+        test_contract_changes_with_every_part_of_a_definition() (None): Verify that contract changes with every part of a definition.
+        test_reader_samples_pinned_schema_after_contract_change() (None): Verify that reader samples pinned schema after contract change.
+        test_contract_rejects_independent_schema_and_grain_faults() (None): Verify that contract rejects independent schema and grain faults.
+        test_missing_verified_table_cannot_publish() (None): Verify that missing verified table cannot publish.
+        test_missing_base_table_rebuilds_its_descendants() (None): Verify that missing base table rebuilds its descendants.
+        test_invalid_dependency_graph_does_not_stage_artifacts() (None): Verify that invalid dependency graph does not stage artifacts.
+        test_process_exit_on_both_sides_of_publication_commit() (None): Verify that process exit on both sides of publication commit.
+        test_concurrent_reader_sessions_remain_consistent() (None): Verify that concurrent reader sessions remain consistent.
+        test_duckdb_memory_exhaustion_leaves_release_readable() (None): Verify that duckdb memory exhaustion leaves release readable.
+        test_all_months_match_an_independent_python_oracle() (None): Verify that all months match an independent python oracle.
+        test_prune_keeps_what_a_release_or_a_reader_holds() (None): Verify that prune keeps what a release or a reader holds.
+        test_prune_drops_what_a_failed_build_left() (None): Verify that prune drops what a failed build left.
+        test_prune_frees_the_reader_of_a_failed_request() (None): Verify that prune frees the reader of a failed request.
+        test_reader_publish_and_prune_hold_the_publication_lock_throughout() (None): Verify that reader publish and prune hold the publication lock throughout.
+        test_storage_stops_growing_under_refresh_and_prune() (None): Verify that storage stops growing under refresh and prune.
+        test_declared_products_can_change_between_releases() (None): Verify that declared products can change between releases.
+        test_failed_commit_ends_the_process_and_keeps_the_release() (None): Verify that failed commit ends the process and keeps the release.
+        test_start_and_build_write_through_transaction() (None): Verify that start and build write through transaction.
+        test_interrupted_begin_is_followed_by_rollback() (None): Verify that interrupted begin is followed by rollback.
+        test_a_transaction_that_cannot_finish_ends_the_process() (None): Verify that a transaction that cannot finish ends the process.
+        test_path_must_be_a_path() (None): Verify that path must be a path.
+        test_rejects_an_unknown_product_and_a_changed_scale() (None): Verify that rejects an unknown product and a changed scale.
+        test_demo_runs_from_a_fresh_database() (None): Verify that demo runs from a fresh database.
+        test_second_process_cannot_open_an_owned_database() (None): Verify that second process cannot open an owned database.
+        test_existing_warehouse_starts_without_the_tpch_extension() (None): Verify that existing warehouse starts without the tpch extension.
+
+    Example:
+        None.
+    """
+
     def setUp(self):
+        """Prepare isolated fixtures for each test.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.path = Path(scratch.name) / "test.duckdb"
@@ -36,11 +112,33 @@ class WarehouseTests(IServiceTest, unittest.TestCase):
         self.base = self.warehouse.publish(self.warehouse.build(empty, ()))
 
     def reopen(self):
+        """Return reopen for WarehouseTests.
+
+        Args:
+            None.
+
+        Returns:
+            Any: Warehouse returned to the caller.
+
+        Raises:
+            None.
+        """
         self.warehouse.close()
         self.warehouse = Warehouse(self.path, 0.01)
         return self.warehouse
 
     def test_stale_dependency_race_recovers_and_reader_stays_pinned(self):
+        """Verify that stale dependency race recovers and reader stays pinned.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         pinned = warehouse.reader()
         previous_sales = pinned.sample(SALES)
@@ -72,11 +170,35 @@ class WarehouseTests(IServiceTest, unittest.TestCase):
         self.assertGreater(pinned.count(REPORT), 0)
 
     def test_independent_squads_have_concurrent_transactions(self):
+        """Verify that independent squads have concurrent transactions.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         gate = Barrier(2)
         met = []
         verify = self.warehouse._verify
 
         def synchronize(connection, name, artifact):
+            """Return synchronize.
+
+            Args:
+                connection (Connection): Open database connection for this unit of work.
+                name (Any): Name that identifies the requested item.
+                artifact (str): Physical table holding a product version.
+
+            Returns:
+                Any: Synchronize result.
+
+            Raises:
+                None.
+            """
             if name in (SALES, "daily_shipmode_performance"):
                 gate.wait(timeout=10)
                 met.append(self.warehouse.publish_lock.locked())
@@ -88,6 +210,17 @@ class WarehouseTests(IServiceTest, unittest.TestCase):
         self.assertEqual(candidate.artifacts.keys(), self.base.artifacts.keys())
 
     def test_failed_contract_keeps_previous_release(self):
+        """Verify that failed contract keeps previous release.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         sales = PRODUCTS[SALES]
         incorrect = replace(sales, sql=sales.sql.replace("sum(net) AS net", "sum(net) + 1 AS net"))
         with patch.dict(PRODUCTS, {SALES: incorrect}):
@@ -96,7 +229,29 @@ class WarehouseTests(IServiceTest, unittest.TestCase):
         self.assertEqual(self.warehouse.reader().release, self.base)
 
     def test_interrupted_build_recovers_after_reopen(self):
+        """Verify that interrupted build recovers after reopen.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         def interrupt(message):
+            """Process interrupt.
+
+            Args:
+                message (Any): Message associated with the operation.
+
+            Returns:
+                None.
+
+            Raises:
+                InterruptedError: Stopped after verifying the shared model.
+            """
             event, _, product, _ = message.split(maxsplit=3)
             if event == "VERIFIED" and product == SHARED:
                 raise InterruptedError("Stopped after verifying the shared model")
@@ -110,6 +265,17 @@ class WarehouseTests(IServiceTest, unittest.TestCase):
         self.assertNotEqual(self.base.artifacts[SHARED], recovered.artifacts[SHARED])
 
     def test_process_exit_before_publish_keeps_previous_release(self):
+        """Verify that process exit before publish keeps previous release.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         child = """
 import os
 import sys
@@ -129,6 +295,17 @@ warehouse.build(warehouse.active(), (SALES,))
         self.assertEqual(reopened.reader().release, recovered)
 
     def test_unverified_artifact_cannot_publish(self):
+        """Verify that unverified artifact cannot publish.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         candidate = self.warehouse.build(self.base, ())
         invalid = dict(candidate.artifacts, **{SALES: "missing_artifact"})
         with self.assertRaisesRegex(PublicationError, "verification evidence"):
@@ -139,6 +316,17 @@ warehouse.build(warehouse.active(), (SALES,))
         self.assertEqual(self.warehouse.active(), self.base)
 
     def test_invalid_scale_never_opens_database(self):
+        """Verify that invalid scale never opens database.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         path = self.path.with_name("invalid.duckdb")
         for scale in (0, -1, float("nan"), float("inf")):
             with self.subTest(scale=scale):
@@ -147,11 +335,33 @@ warehouse.build(warehouse.active(), (SALES,))
                 self.assertFalse(path.exists())
 
     def test_competing_publishers_have_one_winner(self):
+        """Verify that competing publishers have one winner.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         candidates = [warehouse.build(self.base, (SALES,)) for _ in range(2)]
         gate = Barrier(2)
 
         def publish(candidate):
+            """Publish test warehouse.
+
+            Args:
+                candidate (Candidate): Staged product versions awaiting publication.
+
+            Returns:
+                Any | None: Publish result.
+
+            Raises:
+                None.
+            """
             gate.wait(timeout=10)
             try:
                 return warehouse.publish(candidate)
@@ -164,11 +374,33 @@ warehouse.build(warehouse.active(), (SALES,))
         self.assertNotEqual(winners[0].id, self.base.id)
 
     def test_failure_after_pointer_update_rolls_back_release(self):
+        """Verify that failure after pointer update rolls back release.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         candidate = warehouse.build(self.base, (SALES,))
 
         @contextmanager
         def fail_before_commit(connection):
+            """Return fail before commit.
+
+            Args:
+                connection (Connection): Open database connection for this unit of work.
+
+            Returns:
+                Iterator: Values yielded during fail before commit.
+
+            Raises:
+                InterruptedError: Stopped after updating the pointer.
+            """
             with transaction(connection):
                 yield
                 raise InterruptedError("Stopped after updating the pointer")
@@ -188,6 +420,17 @@ warehouse.build(warehouse.active(), (SALES,))
         self.assertEqual(warehouse.reader().release, recovered)
 
     def test_contract_upgrade_rebuilds_impacted_products(self):
+        """Verify that contract upgrade rebuilds impacted products.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         product = PRODUCTS[SHARED]
         with patch.dict(PRODUCTS, {SHARED: replace(product, sql=product.sql + "\n")}):
@@ -198,6 +441,17 @@ warehouse.build(warehouse.active(), (SALES,))
         self.assertEqual(warehouse.active(), upgraded)
 
     def test_contract_changes_with_every_part_of_a_definition(self):
+        """Verify that contract changes with every part of a definition.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         product = PRODUCTS[REPORT]
         changes = {"sql": product.sql + " ", "reference": product.reference + " ",
                    "grain": product.grain + ("x",), "dependencies": product.dependencies + ("x",)}
@@ -206,6 +460,17 @@ warehouse.build(warehouse.active(), (SALES,))
         self.assertEqual(replace(product, owner="Another squad").contract, product.contract)
 
     def test_reader_samples_pinned_schema_after_contract_change(self):
+        """Verify that reader samples pinned schema after contract change.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         pinned = warehouse.reader()
         expected = pinned.sample(REPORT)
@@ -224,6 +489,17 @@ warehouse.build(warehouse.active(), (SALES,))
             self.assertEqual(pinned.sample(REPORT), expected)
 
     def test_contract_rejects_independent_schema_and_grain_faults(self):
+        """Verify that contract rejects independent schema and grain faults.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         original = PRODUCTS[SALES]
         with warehouse.connection() as connection:
@@ -252,6 +528,17 @@ warehouse.build(warehouse.active(), (SALES,))
             self.assertEqual(connection.execute("SELECT count(*) FROM duckdb_tables()").fetchone(), tables)
 
     def test_missing_verified_table_cannot_publish(self):
+        """Verify that missing verified table cannot publish.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         candidate = warehouse.build(self.base, (SALES,))
         with warehouse.connection() as connection:
@@ -261,6 +548,17 @@ warehouse.build(warehouse.active(), (SALES,))
         self.assertEqual(warehouse.reader().release, self.base)
 
     def test_missing_base_table_rebuilds_its_descendants(self):
+        """Verify that missing base table rebuilds its descendants.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         with warehouse.connection() as connection:
             connection.execute(f"DROP TABLE {self.base.artifacts[SALES]}")
@@ -271,6 +569,17 @@ warehouse.build(warehouse.active(), (SALES,))
         self.assertGreater(warehouse.reader().count(SALES), 0)
 
     def test_invalid_dependency_graph_does_not_stage_artifacts(self):
+        """Verify that invalid dependency graph does not stage artifacts.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         original = PRODUCTS[SHARED]
         for dependency in (REPORT, "unknown"):
@@ -286,6 +595,17 @@ warehouse.build(warehouse.active(), (SALES,))
         self.assertEqual(warehouse.active(), self.base)
 
     def test_process_exit_on_both_sides_of_publication_commit(self):
+        """Verify that process exit on both sides of publication commit.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         child = """
 import os
 import sys
@@ -331,11 +651,33 @@ with patch("repositories.warehouse.database.transaction", crash):
                     self.assertGreater(reader.count(name), 0)
 
     def test_concurrent_reader_sessions_remain_consistent(self):
+        """Verify that concurrent reader sessions remain consistent.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         ready = Barrier(5)
         stop = Event()
 
         def read_until_done():
+            """Read until done.
+
+            Args:
+                None.
+
+            Returns:
+                Any: Reads returned to the caller.
+
+            Raises:
+                None.
+            """
             try:
                 pinned = warehouse.reader()
                 expected = pinned.sample(REPORT)
@@ -382,6 +724,17 @@ with patch("repositories.warehouse.database.transaction", crash):
             self.assertEqual(connection.execute("SELECT count(*) FROM release").fetchone(), (7,))
 
     def test_duckdb_memory_exhaustion_leaves_release_readable(self):
+        """Verify that duckdb memory exhaustion leaves release readable.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse, started = self.warehouse, []
         with warehouse.connection() as connection:
             limit, = connection.execute("SELECT current_setting('memory_limit')").fetchone()
@@ -399,6 +752,17 @@ with patch("repositories.warehouse.database.transaction", crash):
         self.assertEqual(warehouse.active(), retry)
 
     def test_all_months_match_an_independent_python_oracle(self):
+        """Verify that all months match an independent python oracle.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         expected = defaultdict(lambda: [0, 0, 0])
         with self.warehouse.connection() as connection:
             order_months = {
@@ -423,6 +787,17 @@ with patch("repositories.warehouse.database.transaction", crash):
         self.assertEqual(actual, dict(expected))
 
     def test_prune_keeps_what_a_release_or_a_reader_holds(self):
+        """Verify that prune keeps what a release or a reader holds.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         pinned = warehouse.reader()
         expected = pinned.sample(REPORT)
@@ -458,6 +833,17 @@ with patch("repositories.warehouse.database.transaction", crash):
         self.assertEqual(warehouse.prune(), 0)
 
     def test_prune_drops_what_a_failed_build_left(self):
+        """Verify that prune drops what a failed build left.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         report = PRODUCTS[REPORT]
         with patch.dict(PRODUCTS, {REPORT: replace(report, sql=f"SELECT * FROM ({report.sql}) LIMIT 1")}):
             with self.assertRaises(ContractError):
@@ -465,7 +851,29 @@ with patch("repositories.warehouse.database.transaction", crash):
         self.assertEqual(self.warehouse.prune(), len(PRODUCTS) - 1)
 
     def test_prune_frees_the_reader_of_a_failed_request(self):
+        """Verify that prune frees the reader of a failed request.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         def failed_request():
+            """Process failed request.
+
+            Args:
+                None.
+
+            Returns:
+                None.
+
+            Raises:
+                RuntimeError: The read failed.
+            """
             reader = self.warehouse.reader()  # noqa: F841 - pin through the traceback
             try:
                 raise RuntimeError("the read failed")
@@ -480,32 +888,123 @@ with patch("repositories.warehouse.database.transaction", crash):
         self.assertEqual(self.warehouse.prune(), len(PRODUCTS))
 
     def test_reader_publish_and_prune_hold_the_publication_lock_throughout(self):
+        """Verify that reader publish and prune hold the publication lock throughout.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse, locked = self.warehouse, []
         active, catalog = warehouse.active, warehouse._artifact_catalog
         candidate = warehouse.build(self.base, (SALES,))
 
         def observe():
+            """Process observe.
+
+            Args:
+                None.
+
+            Returns:
+                None.
+
+            Raises:
+                None.
+            """
             locked.append(warehouse.publish_lock.locked())
 
         class Pins(WeakKeyDictionary):
+            """Provide a pins fixture for warehouse tests.
+
+            Attributes:
+                None.
+
+            Methods:
+                values(pins) (Any): Return values for Pins.
+
+            Example:
+                None.
+            """
+
             def __setitem__(pins, key, value):
+                """Process setitem for Pins.
+
+                Args:
+                    pins (Any): Live readers mapped to the artifact versions protected from pruning.
+                    key (Any): Lookup key for the requested entry.
+                    value (Any): Value to process.
+
+                Returns:
+                    None.
+
+                Raises:
+                    None.
+                """
                 observe()
                 super().__setitem__(key, value)
 
             def values(pins):
+                """Return values for Pins.
+
+                Args:
+                    pins (Any): Live readers mapped to the artifact versions protected from pruning.
+
+                Returns:
+                    Any: Values result for Pins.
+
+                Raises:
+                    None.
+                """
                 observe()
                 return super().values()
 
         def observed_active():
+            """Return observed active.
+
+            Args:
+                None.
+
+            Returns:
+                Any: Observed active result.
+
+            Raises:
+                None.
+            """
             observe()
             return active()
 
         def observed_catalog(*arguments):
+            """Return observed catalog.
+
+            Args:
+                arguments (tuple): Arguments.
+
+            Returns:
+                Any: Observed catalog result.
+
+            Raises:
+                None.
+            """
             observe()
             return catalog(*arguments)
 
         @contextmanager
         def observed_transaction(connection):
+            """Return observed transaction.
+
+            Args:
+                connection (Connection): Open database connection for this unit of work.
+
+            Returns:
+                Iterator: Values yielded during observed transaction.
+
+            Raises:
+                None.
+            """
             with transaction(connection):
                 yield
             observe()
@@ -522,7 +1021,29 @@ with patch("repositories.warehouse.database.transaction", crash):
         self.assertEqual(locked, [True] * 7)
 
     def test_storage_stops_growing_under_refresh_and_prune(self):
+        """Verify that storage stops growing under refresh and prune.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         def used_blocks():
+            """Return used blocks.
+
+            Args:
+                None.
+
+            Returns:
+                Any: Used blocks result.
+
+            Raises:
+                None.
+            """
             with warehouse.connection() as connection:
                 connection.execute("CHECKPOINT")
                 return connection.execute("SELECT used_blocks FROM pragma_database_size()").fetchone()[0]
@@ -536,6 +1057,17 @@ with patch("repositories.warehouse.database.transaction", crash):
         self.assertLessEqual(used[-1], used[1] + 2, used)
 
     def test_declared_products_can_change_between_releases(self):
+        """Verify that declared products can change between releases.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         warehouse = self.warehouse
         remaining = {name: product for name, product in PRODUCTS.items() if name != REPORT}
         with patch.dict(PRODUCTS, remaining, clear=True):
@@ -548,6 +1080,17 @@ with patch("repositories.warehouse.database.transaction", crash):
         self.assertGreater(warehouse.reader().count(REPORT), 0)
 
     def test_failed_commit_ends_the_process_and_keeps_the_release(self):
+        """Verify that failed commit ends the process and keeps the release.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         child = """
 import sys
 from services.warehouse import Warehouse
@@ -571,15 +1114,48 @@ with warehouse.connection() as first, warehouse.connection() as second:
         self.assertEqual(self.reopen().reader().release, self.base)
 
     def test_start_and_build_write_through_transaction(self):
+        """Verify that start and build write through transaction.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         for write in (lambda: Warehouse(self.path.with_name("other.duckdb"), 0.01),
                       lambda: self.warehouse.build(self.base, (SALES,))):
             with patch("repositories.warehouse.database.transaction", side_effect=InterruptedError), self.assertRaises(InterruptedError):
                 write()
 
     def test_interrupted_begin_is_followed_by_rollback(self):
+        """Verify that interrupted begin is followed by rollback.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         statements = []
 
         def execute(sql):
+            """Execute test warehouse.
+
+            Args:
+                sql (Any): Sql.
+
+            Returns:
+                None.
+
+            Raises:
+                RuntimeError: Query interrupted.
+            """
             statements.append(sql)
             if sql == "BEGIN":
                 raise RuntimeError("Query interrupted")  # as DuckDB reports a Ctrl-C; the transaction may be open
@@ -589,10 +1165,42 @@ with warehouse.connection() as first, warehouse.connection() as second:
         self.assertEqual(statements, ["BEGIN", "ROLLBACK"])
 
     def test_a_transaction_that_cannot_finish_ends_the_process(self):
+        """Verify that a transaction that cannot finish ends the process.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            duckdb.IOException: Could not write file.
+        """
         class Interrupted(BaseException):
-            """Stands in for KeyboardInterrupt, which would end the whole test run if this test failed."""
+            """Stands in for KeyboardInterrupt, which would end the whole test run if this test failed.
+
+            Attributes:
+                None.
+
+            Methods:
+                None.
+
+            Example:
+                None.
+            """
 
         def interrupt(*_event):
+            """Process interrupt.
+
+            Args:
+                _event (tuple): Event.
+
+            Returns:
+                None.
+
+            Raises:
+                Interrupted: The operation reports interrupted.
+            """
             raise Interrupted
 
         self.addCleanup(sys.settrace, sys.gettrace())
@@ -603,6 +1211,17 @@ with warehouse.connection() as first, warehouse.connection() as second:
             ("ROLLBACK", duckdb.FatalException("Failed to rollback transaction")),
         ):
             def execute(sql):
+                """Execute test warehouse.
+
+                Args:
+                    sql (Any): Sql.
+
+                Returns:
+                    None.
+
+                Raises:
+                    None.
+                """
                 if sql == statement:
                     sys.settrace(interrupt)  # a Ctrl-C still pending: Python raises it on entering the next function
                     raise error
@@ -618,18 +1237,51 @@ with warehouse.connection() as first, warehouse.connection() as second:
             leave.assert_called_once_with(70)
 
     def test_path_must_be_a_path(self):
+        """Verify that path must be a path.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with self.assertRaises(TypeError):
             Warehouse(None, 0.01)
         with self.assertRaisesRegex(ValueError, "path is required"):
             Warehouse("", 0.01)
 
     def test_rejects_an_unknown_product_and_a_changed_scale(self):
+        """Verify that rejects an unknown product and a changed scale.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         with self.assertRaisesRegex(ValueError, "Unknown products"):
             self.warehouse.build(self.base, ("no_such_product",))
         with self.assertRaisesRegex(ValueError, "Existing data uses scale"):
             Warehouse(self.path, 0.02)
 
     def test_demo_runs_from_a_fresh_database(self):
+        """Verify that demo runs from a fresh database.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         path = self.path.with_name("new") / "demo.duckdb"  # a fresh checkout has no .demo folder either
         command = [sys.executable, "-m", "scripts.demo", "--db", str(path), "--scale", "0.01"]
         process = subprocess.run(command, cwd=HERE, capture_output=True, text=True, timeout=120)
@@ -639,6 +1291,17 @@ with warehouse.connection() as first, warehouse.connection() as second:
         self.assertLess(process.stdout.index("PRUNED"), process.stdout.index("PINNED"))
 
     def test_second_process_cannot_open_an_owned_database(self):
+        """Verify that second process cannot open an owned database.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         command = [sys.executable, "-c", "import sys; from services.warehouse import Warehouse; Warehouse(sys.argv[1], 0.01)",
                    str(self.path)]
         refused = subprocess.run(command, cwd=HERE, capture_output=True, text=True, timeout=30)
@@ -648,9 +1311,32 @@ with warehouse.connection() as first, warehouse.connection() as second:
         self.assertEqual(subprocess.run(command, cwd=HERE, timeout=30).returncode, 0)
 
     def test_existing_warehouse_starts_without_the_tpch_extension(self):
+        """Verify that existing warehouse starts without the tpch extension.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         connect = duckdb.connect
 
         def offline(path, config):
+            """Return offline.
+
+            Args:
+                path (str | Path): Location of the target resource.
+                config (Any): Settings used to initialize the component.
+
+            Returns:
+                Any: Offline result.
+
+            Raises:
+                None.
+            """
             unavailable = {"extension_directory": str(self.path.with_name("no-extensions")),
                            "custom_extension_repository": "http://127.0.0.1:9"}
             return connect(path, config=config | unavailable)

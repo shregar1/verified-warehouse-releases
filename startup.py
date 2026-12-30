@@ -1,3 +1,23 @@
+"""Configure process logging and application startup.
+
+Import configure_logging, bootstrap from startup.
+
+Class:
+    None.
+
+Method:
+    configure_logging() (None): Configure logging.
+    bootstrap(warehouse) (None): Bootstrap startup.
+
+Var:
+    None.
+
+Example:
+    >>> from startup import configure_logging
+    >>> callable(configure_logging)
+    True
+"""
+
 import logging
 import os
 from pathlib import Path
@@ -7,10 +27,32 @@ from dependencies.utility import UtilityDependency
 
 
 def configure_logging():
+    """Configure logging.
+
+    Args:
+        None.
+
+    Returns:
+        None.
+
+    Raises:
+        None.
+    """
     configure_layer_logging()
 
     # Uvicorn would otherwise log a second traceback containing arbitrary exception text.
     def redact_exception(record):
+        """Redact exception.
+
+        Args:
+            record (Any): Record.
+
+        Returns:
+            bool: Whether the redact exception check succeeds.
+
+        Raises:
+            None.
+        """
         if record.exc_info:
             record.exc_info = None
             record.exc_text = None
@@ -29,6 +71,17 @@ def configure_logging():
 
 @ILayer.step(__name__, "startup.bootstrap")
 def bootstrap(warehouse):
+    """Bootstrap startup.
+
+    Args:
+        warehouse (Warehouse): Owner of the warehouse connection and publication state.
+
+    Returns:
+        None.
+
+    Raises:
+        None.
+    """
     if warehouse.active().id is None:
         warehouse.prune()  # or a first build that dies on every start fills the disk
         logging.info("No release yet: building and publishing all products.")

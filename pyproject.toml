@@ -19,5 +19,15 @@ package = false
 
 [dependency-groups]
 dev = [
+    "coverage>=7.10,<8",
     "httpx2>=2.18.2",
 ]
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", ".demo/*", ".venv/*"]
+patch = ["subprocess"]
+
+[tool.coverage.report]
+precision = 2
+fail_under = 90

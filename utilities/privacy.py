@@ -1,4 +1,24 @@
-"""Last check on controller results. The login operation issues one bearer token."""
+"""Last check on controller results. The login operation issues one bearer token.
+
+Import sanitize, SECRET, TOKEN from utilities.privacy.
+
+Class:
+    None.
+
+Method:
+    sanitize(result, operation) (Any | dict): Sanitize privacy.
+
+Var:
+    SECRET (Any): Named value for secret.
+    TOKEN (Any): Named value for token.
+    PII (Any): Named value for pii.
+
+Example:
+    >>> from utilities.privacy import sanitize
+    >>> from inspect import signature
+    >>> 'result' in signature(sanitize).parameters
+    True
+"""
 import re
 
 from dtos.response.abstraction import IResponseDTO
@@ -12,6 +32,17 @@ PII = re.compile(r"\d{3}-\d{2}-\d{4}")
 
 
 def _clean(item):
+    """Clean privacy.
+
+    Args:
+        item (Any): Item.
+
+    Returns:
+        Any: Clean result.
+
+    Raises:
+        None.
+    """
     if isinstance(item, IResponseDTO):
         item = item.model_dump()
     if isinstance(item, dict):
@@ -30,6 +61,18 @@ def _clean(item):
 
 @IUtility.step(__name__, "response.sanitize")
 def sanitize(result, operation):
+    """Sanitize privacy.
+
+    Args:
+        result (Any): Result.
+        operation (Any): Operation.
+
+    Returns:
+        Any | dict: Sanitize result.
+
+    Raises:
+        None.
+    """
     if operation == "login":
         if isinstance(result, IResponseDTO):
             result = result.model_dump()

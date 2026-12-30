@@ -93,6 +93,133 @@ ILayer → ControllerLayer → IController → IAPIController → IV1Controller 
 ILayer → OrchestratorLayer → IOrchestrator → IAPIOrchestrator → IV1Orchestrator → RefreshOrchestrator
 ```
 
+## Module-level docstrings in `__init__.py`
+
+Every `__init__.py` must start with a package docstring before any imports. Use this template in place of the file-level template.
+
+```python
+"""Module description.
+
+Longer description of what this module does and how to use it.
+
+File:
+    __init__.py: Exposes the package's public functions.
+    addition.py: Defines the add function.
+
+Example:
+    >>> from arithmetic import add
+    >>> add(1, 2)
+    3
+"""
+```
+
+- **File** lists each Python file directly in the package, including `__init__.py`, with a short description of its responsibility. Nested packages document their own files.
+- **Example** demonstrates the package's public interface using its actual import path and expected output. Write `None.` if the package exposes no usable example.
+- Replace placeholder descriptions and names. Update the file list and example when the package changes.
+
+## File-level docstrings
+
+Every Python file except `__init__.py` must begin with a module docstring as its first statement, before any imports. Start with a one-sentence description, then explain what the module does and how to use it. Keep the following section names and order.
+
+```python
+"""Add two integers.
+
+Use my_function for a single calculation or Adder for repeated calls.
+Omit the second argument to use DEFAULT_INCREMENT.
+
+Class:
+    Adder: Adds an increment to an integer.
+
+Method:
+    my_function(value, increment) (int): Return the sum of the two integers.
+
+Var:
+    DEFAULT_INCREMENT (int): Increment used when the caller omits it.
+
+Example:
+    >>> from mymodule import my_function
+    >>> my_function(1, 2)
+    3
+"""
+```
+
+- **Class** lists public classes and their responsibilities.
+- **Method** lists public module-level functions with their signatures, return types and purpose. Document methods belonging to a class in that class's docstring.
+- **Var** lists public module-level variables and constants with their types and meanings.
+- **Example** shows a minimal import and use of the module in Python doctest format with expected output.
+- Use the actual module path and public names. Write `None.` under any section that does not apply. Update the docstring whenever the module's public interface changes.
+
+## Class-level docstrings
+
+Every Python class must have a docstring as its first statement. Start with a one-sentence summary. Add a longer paragraph only when it helps explain the class's purpose, constraints or behavior. Keep the following sections in order.
+
+```python
+class MyClass:
+    """Short description.
+
+    Longer description if needed.
+
+    Attributes:
+        attr1 (int): First value supplied at construction.
+        attr2 (int): Second value supplied at construction.
+
+    Methods:
+        total() (int): Return the sum of both values.
+
+    Example:
+        >>> obj = MyClass(1, 2)
+        >>> obj.attr1
+        1
+        >>> obj.total()
+        3
+    """
+```
+
+- **Attributes** lists public attributes with their types and meanings.
+- **Methods** lists public methods with their signatures, return types in parentheses and a short description of each operation. Omit `self` and `cls` from signatures.
+- **Example** shows a minimal, reproducible use of the class with expected output in Python doctest format.
+- Write `None.` under a section that does not apply. Replace placeholders and keep the docstring aligned with the public interface.
+
+## Function and method docstrings
+
+Use the following template for functions and methods, including `__init__`. Document constructor parameters on `__init__`. Its return type is `None`.
+
+```python
+def example(param1, param2):
+    """Short description.
+
+    Args:
+        param1 (type): Description of param1.
+        param2 (type): Description of param2.
+
+    Returns:
+        type: Description of return value.
+
+    Raises:
+        ExceptionType: When this can happen.
+    """
+```
+
+- **Args** lists parameter names, types and purposes, including injected dependencies. Omit `self` and `cls`.
+- **Returns** describes the return type and value.
+- **Raises** lists each expected exception and its trigger.
+- Write `None.` under a section that does not apply.
+
+## Docstring validation
+
+Run `make check-docstrings` from the repository root. The same check runs in `make check`. It reads tracked and new Python sources, including tests, and reports locations for malformed sections, stale package file lists, missing public classes or methods, and mismatched argument names.
+
+The [documentation DTOs](../dtos/docstrings/) use the existing DTO dependency and factory. Resolve the appropriate schema and call `from_docstring` with the raw or cleaned Python docstring. A section containing `None.` becomes an empty mapping for inventories or `None` for an absent example or return value.
+
+| Source | DTO | Ordered headings |
+|---|---|---|
+| Package initializer | `ModuleDocstringDTO` | File, Example |
+| Other Python file | `FileDocstringDTO` | Class, Method, Var, Example |
+| Class | `ClassDocstringDTO` | Attributes, Methods, Example |
+| Function or method | `MethodDocstringDTO` | Args, Returns, Raises |
+
+Review the meaning of descriptions and run relevant examples separately. The static checker does not execute examples or infer the complete set of exceptions raised by other layers.
+
 ## Python import order
 
 Use three groups separated by exactly one blank line. Omit empty groups. Sort module paths lexicographically within each group, and sort imported names lexicographically within a statement. Keep aliases attached to their original names.
@@ -174,6 +301,8 @@ Each consumer declares the collaborator it needs. The dependency resolves it thr
 ## Verification and review
 
 - Update the active OpenSpec change and affected requirement scenarios for multi-file changes. Keep documentation, package exports, commands and tests synchronized.
+- Preserve FastAPI's nested dependency graph, request cache, override identity and cleanup on both success and failure. Keep long-lived warehouse locks shared across requests.
+- Run `make coverage` locally. Require at least 90% statement coverage across application code, migrations and scripts.
 - Mirror the source package layout under `tests/`. Use one test class per class-based test file. Cover success, validation failures, authentication, authorization, dependency overrides, tenant isolation, error translation, cleanup and concurrent requests.
 - Validate package inheritance and exports, import order and schema compatibility. Check actual log bindings as well as rendered output. Exercise invalid signatures, missing headers, safe replay and conflicting retries.
 - Run `make check-imports` and `make adversarial` locally. Record the result and investigate failures. Use temporary stores and test credentials. Keep live data and credentials out of source control.
@@ -349,9 +478,13 @@ dependencies/utility.py  # Resolve UtilityDependency
 </details>
 
 <details>
-<summary>docs (1)</summary>
+<summary>docs (5)</summary>
 
 ```text
+docs/alpha-api-canvas-dark.png  # Alpha api canvas dark configuration
+docs/alpha-api-canvas.png  # Alpha api canvas configuration
+docs/alpha-db-canvas-dark.png  # Alpha db canvas dark configuration
+docs/alpha-db-canvas.png  # Alpha db canvas configuration
 docs/rules.md  # Architecture, coding rules and package map
 
 ```
@@ -359,11 +492,17 @@ docs/rules.md  # Architecture, coding rules and package map
 </details>
 
 <details>
-<summary>dtos (33)</summary>
+<summary>dtos (39)</summary>
 
 ```text
 dtos/__init__.py  # Export IDTO
 dtos/abstraction.py  # Define IDTO from DTOLayer
+dtos/docstrings/__init__.py  # Export the four documentation DTOs and shared parser
+dtos/docstrings/abstraction.py  # Parse section headings and validate common documentation fields
+dtos/docstrings/class_level.py  # Describe public attributes and methods
+dtos/docstrings/file.py  # Validate module classes, functions, variables and examples
+dtos/docstrings/method.py  # Validate function parameters, returns and exceptions
+dtos/docstrings/module.py  # Validate the files and example for a package initializer
 dtos/middleware/__init__.py  # Export IMiddlewareDTO
 dtos/middleware/abstraction.py  # Define IMiddlewareDTO from IDTO
 dtos/middleware/access.py  # Validate AccessDTO
@@ -395,7 +534,6 @@ dtos/service/__init__.py  # Export IServiceDTO
 dtos/service/abstraction.py  # Define IServiceDTO from IDTO
 dtos/service/accounts.py  # Validate Authenticate, Register, DeleteAccount and others
 dtos/service/releases.py  # Validate ProductQuery, RefreshCommand, RefreshClaim
-
 ```
 
 </details>
@@ -484,7 +622,7 @@ models/release.py  # Model Release, Candidate
 </details>
 
 <details>
-<summary>openspec (134)</summary>
+<summary>openspec (145)</summary>
 
 ```text
 openspec/changes/archive/.gitkeep  # Keep the directory in version control
@@ -533,6 +671,11 @@ openspec/changes/archive/2026-12-30-complete-alpha-injection/design.md  # Implem
 openspec/changes/archive/2026-12-30-complete-alpha-injection/proposal.md  # Scope and motivation
 openspec/changes/archive/2026-12-30-complete-alpha-injection/specs/warehouse-operations/spec.md  # Requirements and testable scenarios
 openspec/changes/archive/2026-12-30-complete-alpha-injection/tasks.md  # Implementation checklist
+openspec/changes/archive/2026-12-30-document-python-interfaces/.openspec.yaml  # Change metadata
+openspec/changes/archive/2026-12-30-document-python-interfaces/design.md  # Implementation decisions
+openspec/changes/archive/2026-12-30-document-python-interfaces/proposal.md  # Scope and motivation
+openspec/changes/archive/2026-12-30-document-python-interfaces/specs/python-documentation/spec.md  # Requirements and testable scenarios
+openspec/changes/archive/2026-12-30-document-python-interfaces/tasks.md  # Implementation checklist
 openspec/changes/archive/2026-12-30-durable-mutation-replay/.openspec.yaml  # Change metadata
 openspec/changes/archive/2026-12-30-durable-mutation-replay/design.md  # Implementation decisions
 openspec/changes/archive/2026-12-30-durable-mutation-replay/proposal.md  # Scope and motivation
@@ -568,6 +711,11 @@ openspec/changes/archive/2026-12-30-migrate-lattice-pi-layout/design.md  # Imple
 openspec/changes/archive/2026-12-30-migrate-lattice-pi-layout/proposal.md  # Scope and motivation
 openspec/changes/archive/2026-12-30-migrate-lattice-pi-layout/specs/warehouse-operations/spec.md  # Requirements and testable scenarios
 openspec/changes/archive/2026-12-30-migrate-lattice-pi-layout/tasks.md  # Implementation checklist
+openspec/changes/archive/2026-12-30-nested-fastapi-providers/.openspec.yaml  # Change metadata
+openspec/changes/archive/2026-12-30-nested-fastapi-providers/design.md  # Implementation decisions
+openspec/changes/archive/2026-12-30-nested-fastapi-providers/proposal.md  # Scope and motivation
+openspec/changes/archive/2026-12-30-nested-fastapi-providers/specs/warehouse-operations/spec.md  # Requirements and testable scenarios
+openspec/changes/archive/2026-12-30-nested-fastapi-providers/tasks.md  # Implementation checklist
 openspec/changes/archive/2026-12-30-operate-secure-warehouse/.openspec.yaml  # Change metadata
 openspec/changes/archive/2026-12-30-operate-secure-warehouse/design.md  # Implementation decisions
 openspec/changes/archive/2026-12-30-operate-secure-warehouse/proposal.md  # Scope and motivation
@@ -616,12 +764,12 @@ openspec/changes/archive/2026-12-30-verify-reused-backups/specs/warehouse-operat
 openspec/changes/archive/2026-12-30-verify-reused-backups/tasks.md  # Implementation checklist
 openspec/config.yaml  # Specification workflow settings
 openspec/specs/.gitkeep  # Keep the directory in version control
+openspec/specs/python-documentation/spec.md  # Define the Python documentation and validation requirements
 openspec/specs/release-api/spec.md  # Requirements and testable scenarios
 openspec/specs/verified-releases/spec.md  # Requirements and testable scenarios
 openspec/specs/warehouse-access/spec.md  # Requirements and testable scenarios
 openspec/specs/warehouse-operations/spec.md  # Requirements and testable scenarios
 openspec/specs/warehouse-simulation/spec.md  # Requirements and testable scenarios
-
 ```
 
 </details>
@@ -665,12 +813,13 @@ repositories/warehouse/recovery.py  # Provide verify, copy_accounts
 </details>
 
 <details>
-<summary>scripts (13)</summary>
+<summary>scripts (14)</summary>
 
 ```text
 scripts/__init__.py  # Export IScript
 scripts/abstraction.py  # Define IScript from ScriptLayer
 scripts/adversarial.py  # Provide execute, simulate, batch and others
+scripts/check_docstrings.py  # Check source inventories and all four documentation formats
 scripts/check_imports.py  # Check or fix import order within each Python scope
 scripts/client.py  # Implement ReferenceClient
 scripts/demo.py  # Demonstrate safe publication and stale candidate rejection
@@ -681,7 +830,6 @@ scripts/simulation.py  # Implement SimulationRunner
 scripts/stress.py  # Implement RecoveryStress
 scripts/swagger.py  # Provide forward, create_ui
 scripts/watchdog.py  # Implement NoRedirect
-
 ```
 
 </details>
@@ -704,7 +852,7 @@ services/warehouse.py  # Implement Warehouse
 </details>
 
 <details>
-<summary>tests (140)</summary>
+<summary>tests (157)</summary>
 
 ```text
 tests/__init__.py  # Export ITest
@@ -719,6 +867,11 @@ tests/configurations/abstraction.py  # Define IConfigurationTest from ITest
 tests/configurations/test_origin_policy.py  # Test origin policy
 tests/constants/__init__.py  # Export IConstantTest
 tests/constants/abstraction.py  # Define IConstantTest from ITest
+tests/constants/api/__init__.py  # Export IAPIConstantTest
+tests/constants/api/abstraction.py  # Define IAPIConstantTest from IConstantTest
+tests/constants/api/definition/__init__.py  # Export IDefinitionAPIConstantTest
+tests/constants/api/definition/abstraction.py  # Define IDefinitionAPIConstantTest from IAPIConstantTest
+tests/constants/api/definition/test_api_definition.py  # Test api definition
 tests/constants/test_request_headers.py  # Test request headers
 tests/constants/warehouse/__init__.py  # Export IWarehouseConstantTest
 tests/constants/warehouse/abstraction.py  # Define IWarehouseConstantTest from IConstantTest
@@ -748,9 +901,16 @@ tests/dependencies/__init__.py  # Export IDependencyTest
 tests/dependencies/abstraction.py  # Define IDependencyTest from ITest
 tests/dependencies/test_injection.py  # Test injection
 tests/dependencies/test_layer_providers.py  # Test layer providers
+tests/dependencies/test_nested_fastapi.py  # Test nested fastapi
 tests/dependencies/test_repository_dependencies.py  # Test repository dependencies
 tests/dtos/__init__.py  # Export IDTOTest
 tests/dtos/abstraction.py  # Define IDTOTest from ITest
+tests/dtos/docstrings/__init__.py  # Export the documentation test interface
+tests/dtos/docstrings/abstraction.py  # Inherit the shared DTO test interface
+tests/dtos/docstrings/test_class.py  # Test class docstring validation and provider resolution
+tests/dtos/docstrings/test_file.py  # Test file docstring validation and provider resolution
+tests/dtos/docstrings/test_method.py  # Test method docstring validation and provider resolution
+tests/dtos/docstrings/test_module.py  # Test module docstring validation and provider resolution
 tests/dtos/middleware/__init__.py  # Export IMiddlewareDTOTest
 tests/dtos/middleware/abstraction.py  # Define IMiddlewareDTOTest from IDTOTest
 tests/dtos/middleware/request_context/__init__.py  # Export RequestContext, PreRequestContext, PostRequestContext
@@ -794,6 +954,7 @@ tests/middlewares/request/test_signed_context.py  # Test signed context
 tests/middlewares/test_access.py  # Test access
 tests/migrations/__init__.py  # Export IMigrationTest
 tests/migrations/abstraction.py  # Define IMigrationTest from ITest
+tests/migrations/test_blocklist.py  # Test blocklist
 tests/migrations/test_records.py  # Test records
 tests/models/__init__.py  # Export IModelTest
 tests/models/abstraction.py  # Define IModelTest from ITest
@@ -825,8 +986,12 @@ tests/repositories/warehouse/test_transaction.py  # Test transaction
 tests/scripts/__init__.py  # Export IScriptTest
 tests/scripts/abstraction.py  # Define IScriptTest from ITest
 tests/scripts/test_adversarial.py  # Test adversarial
+tests/scripts/test_check_docstrings.py  # Test missing files, methods, classes and stale argument lists
+tests/scripts/test_demo.py  # Test demo
 tests/scripts/test_import_order.py  # Test import order
+tests/scripts/test_launch_agent.py  # Test launch agent
 tests/scripts/test_operations.py  # Test operations
+tests/scripts/test_probe.py  # Test probe
 tests/scripts/test_simulation.py  # Test simulation
 tests/scripts/test_swagger.py  # Test swagger
 tests/scripts/test_watchdog.py  # Test watchdog
@@ -847,7 +1012,6 @@ tests/utilities/test_tracing.py  # Test tracing
 tests/utilities/warehouse/__init__.py  # Export IWarehouseUtilityTest
 tests/utilities/warehouse/abstraction.py  # Define IWarehouseUtilityTest from IUtilityTest
 tests/utilities/warehouse/test_dependency_levels.py  # Test dependency levels
-
 ```
 
 </details>

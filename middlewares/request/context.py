@@ -1,4 +1,22 @@
-"""Bind validated correlation values before authentication or body parsing."""
+"""Bind validated correlation values before authentication or body parsing.
+
+Import RequestContextMiddleware, bind_context from middlewares.request.context. Install the middleware through the application middleware factory.
+
+Class:
+    RequestContextMiddleware: Establish request correlation and isolate context until the response completes.
+
+Method:
+    bind_context(state) (Iterator): Bind context.
+
+Var:
+    logger (Logger): Logger for events emitted by this module.
+
+Example:
+    >>> from middlewares.request.context import RequestContextMiddleware
+    >>> from inspect import signature
+    >>> 'app' in signature(RequestContextMiddleware).parameters
+    True
+"""
 
 import logging
 from contextlib import contextmanager
@@ -28,6 +46,17 @@ logger = logging.getLogger(__name__)
 
 @contextmanager
 def bind_context(state):
+    """Bind context.
+
+    Args:
+        state (Any): Resources attached to the application instance.
+
+    Returns:
+        Iterator: Values yielded during bind context.
+
+    Raises:
+        None.
+    """
     fields = {key: state[key] for key in ("reference_id", "idempotency_key", "device_fingerprint")}
     fields["request_context"] = state.get("request_context")
     transaction_token = request_id.set(state["urn"])
@@ -44,13 +73,54 @@ def bind_context(state):
 
 
 class RequestContextMiddleware(IRequestMiddleware):
+    """Establish request correlation and isolate context until the response completes.
+
+    Attributes:
+        pre_request_context_dto (DTODependency): Injected DTO dependency.
+        app (Any): Application that owns the request lifecycle.
+        signer (DeviceHMAC): Signer.
+
+    Methods:
+        None.
+
+    Example:
+        >>> from middlewares.request.context import RequestContextMiddleware
+        >>> from inspect import signature
+        >>> 'app' in signature(RequestContextMiddleware).parameters
+        True
+    """
     pre_request_context_dto = DTODependency(PreRequestContext)
 
     def __init__(self, app, *, signer: DeviceHMAC):
+        """Initialize RequestContextMiddleware with app, signer.
+
+        Args:
+            app (Any): Application that owns the request lifecycle.
+            signer (DeviceHMAC): Signer.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
         self.app = app
         self.signer = signer
 
     async def __call__(self, scope, receive, send):
+        """Apply request context to the ASGI exchange.
+
+        Args:
+            scope (Any): Context shared for this operation.
+            receive (Callable): Callback that reads the next ASGI event.
+            send (Callable): Callback that forwards an outgoing ASGI event.
+
+        Returns:
+            Any: Value produced by invoking RequestContextMiddleware.
+
+        Raises:
+            None.
+        """
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
@@ -63,6 +133,17 @@ class RequestContextMiddleware(IRequestMiddleware):
         )
 
         async def respond(message):
+            """Respond context.
+
+            Args:
+                message (Any): Message associated with the operation.
+
+            Returns:
+                None.
+
+            Raises:
+                None.
+            """
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers["X-Request-ID"] = urn
