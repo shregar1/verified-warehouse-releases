@@ -8,12 +8,11 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
-
 from application import create_app
 from demo import REPORT, SHARED
 from exceptions.warehouse import ContractError
 from orchestrator.warehouse import Warehouse
+from scripts.client import ReferenceClient as TestClient
 
 
 def operator_client(warehouse):

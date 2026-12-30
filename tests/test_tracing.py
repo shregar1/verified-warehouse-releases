@@ -5,12 +5,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
-
 from application import create_app
 from constants.warehouse.product import PRODUCTS
 from demo import REPORT
 from orchestrator.warehouse import Warehouse
+from scripts.client import ReferenceClient as TestClient
 from utilities.tracing import RequestFilter, request_id
 
 

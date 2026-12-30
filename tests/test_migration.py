@@ -5,8 +5,6 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock
 
-from fastapi.testclient import TestClient
-
 import accounts
 import products
 import server
@@ -14,6 +12,7 @@ import warehouse
 from application import create_app
 from constants.warehouse.product import PRODUCTS
 from orchestrator.warehouse import Warehouse
+from scripts.client import ReferenceClient as TestClient
 from services.accounts import Accounts
 
 

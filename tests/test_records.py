@@ -8,12 +8,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 from uuid import UUID
 
-from fastapi.testclient import TestClient
-
 from application import create_app
 from models.record import Record
 from orchestrator.warehouse import Warehouse
 from repositories.accounts import AccountRepository
+from scripts.client import ReferenceClient as TestClient
 
 
 class RecordTests(unittest.TestCase):
@@ -65,7 +64,7 @@ class RecordTests(unittest.TestCase):
         app = create_app(Mock(path=str(self.root / "db")), "reader", "operator")
         with TestClient(app) as c:
             for response, code, key in [
-                (c.get("/health", headers={"X-Reference-URN": "client-1"}), 200, "HEALTH_SUCCESS"),
+                (c.get("/health", headers={"X-Reference-ID": "client-1"}), 200, "HEALTH_SUCCESS"),
                 (c.get("/auth/me"), 401, "UNAUTHORIZED"),
                 (
                     c.get("/products/unknown", headers={"Authorization": "Bearer reader"}),

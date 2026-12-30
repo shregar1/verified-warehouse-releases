@@ -20,12 +20,12 @@ class SwaggerTests(unittest.TestCase):
             pair = client.post("/pair", headers=code)
             self.assertEqual(pair.status_code, 200)
             self.assertEqual(client.post("/pair", headers=code).status_code, 403)
-            headers = {"X-Alpha-Session": pair.text}
+            headers = {"X-Alpha-Session": pair.text, "X-Reference-ID": "swagger-test"}
             send.assert_not_called()
             send.return_value = Response("{}", headers={"x-request-id": "id"})
             response = client.post("/refresh", headers=headers, content=b'{"products":["monthly_commercial_summary"]}')
             self.assertEqual(response.headers["x-request-id"], "id")
-            send.assert_called_once_with("POST", "/refresh", b'{"products":["monthly_commercial_summary"]}', "Bearer private")
+            send.assert_called_once_with("POST", "/refresh", b'{"products":["monthly_commercial_summary"]}', "Bearer private", {"X-Reference-ID": "swagger-test"})
             send.side_effect = OSError("private")
             failure = client.get("/release", headers=headers)
             self.assertEqual(failure.status_code, 502)

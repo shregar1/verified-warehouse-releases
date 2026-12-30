@@ -2,16 +2,14 @@
 
 import asyncio
 import logging
-import re
 import secrets
 from time import monotonic
-from uuid import uuid4
 
 from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 
-from abstractions.abstraction import ILayer, actor, reference_urn
+from abstractions.abstraction import ILayer, actor
 from abstractions.dependency import dependency_scope
 from controllers.responses import failure
 from decorators.access import Role
@@ -108,14 +106,7 @@ class Access(ILayer):
             await self._request(scope, receive, send)
 
     async def _request(self, scope, receive, send):
-        rid = uuid4().hex
-        reset = request_id.set(rid)
-        headers = Headers(scope=scope)
-        ref = headers.get("x-reference-urn") or headers.get("x-request-id", "")
-        ref = ref if re.fullmatch(r"[A-Za-z0-9:._-]{1,128}", ref) else rid
-        ref_reset = reference_urn.set(ref)
-        actor_reset = actor.set(None)
-        scope.setdefault("state", {}).update(request_id=rid, urn=rid, reference_urn=ref)
+        rid = request_id.get()
         started = monotonic()
         status = None
 
@@ -126,9 +117,6 @@ class Access(ILayer):
                 headers = MutableHeaders(scope=message)
                 headers.update(security_headers(scope))
                 headers["X-Response-Time"] = f"{(monotonic() - started) * 1000:.1f}ms"
-                headers["X-Request-ID"] = rid
-                headers["X-Transaction-URN"] = rid
-                headers["X-Reference-URN"] = ref
             await send(message)
 
         try:
@@ -139,54 +127,49 @@ class Access(ILayer):
             status = status or 500
             raise
         finally:
-            try:
-                route = getattr(scope.get("route"), "path", None)
-                if not route:
-                    route = (
-                        scope["path"]
-                        if scope["path"]
-                        in (
-                            "/refresh",
-                            "/release",
-                            "/health",
-                            "/docs",
-                            "/products",
-                            "/openapi.json",
-                            "/auth/me",
-                            "/auth/users",
-                            "/auth/login",
-                            "/auth/logout",
-                        )
-                        else "-"
+            route = getattr(scope.get("route"), "path", None)
+            if not route:
+                route = (
+                    scope["path"]
+                    if scope["path"]
+                    in (
+                        "/refresh",
+                        "/release",
+                        "/health",
+                        "/docs",
+                        "/products",
+                        "/openapi.json",
+                        "/auth/me",
+                        "/auth/users",
+                        "/auth/login",
+                        "/auth/logout",
                     )
-                identity = scope["state"].get("identity")
-                if scope["state"].get("audit_started"):
-                    try:
-                        await run_in_threadpool(
-                            self.stores.audit,
-                            rid,
-                            "completed",
-                            scope["method"],
-                            route,
-                            identity,
-                            status,
-                            started,
-                        )
-                    except ApplicationError:
-                        logger.error("audit completion failed urn=%s", rid)
-                logger.info(
-                    "actor=%s role=%s method=%s route=%s status=%s elapsed_ms=%.1f",
-                    (identity.username or "service") if identity else "anonymous",
-                    identity.role if identity else "-",
-                    scope["method"],
-                    route,
-                    status,
-                    (monotonic() - started) * 1000,
+                    else "-"
                 )
-            finally:
-                actor.reset(actor_reset)
-                reference_urn.reset(ref_reset)
-                request_id.reset(reset)
+            identity = scope["state"].get("identity")
+            if scope["state"].get("audit_started"):
+                try:
+                    await run_in_threadpool(
+                        self.stores.audit,
+                        rid,
+                        "completed",
+                        scope["method"],
+                        route,
+                        identity,
+                        status,
+                        started,
+                    )
+                except ApplicationError:
+                    logger.error("audit completion failed urn=%s", rid)
+            logger.info(
+                "actor=%s role=%s method=%s route=%s status=%s elapsed_ms=%.1f",
+                (identity.username or "service") if identity else "anonymous",
+                identity.role if identity else "-",
+                scope["method"],
+                route,
+                status,
+                (monotonic() - started) * 1000,
+            )
 
     async def dispatch(self, scope, receive, private):
         headers = Headers(scope=scope)

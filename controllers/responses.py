@@ -4,6 +4,7 @@ from http import HTTPStatus
 
 from fastapi.responses import JSONResponse
 
+from constants.request_headers import correlation_headers
 from dtos.response.envelope import Envelope
 from dtos.response.payloads import PAYLOADS
 from exceptions.app import ApplicationError
@@ -63,7 +64,6 @@ def failure(scope, error, headers=None):
             **(error.headers or {}),
             **(headers or {}),
             "X-Request-ID": urn,
-            "X-Transaction-URN": urn,
-            "X-Reference-URN": reference,
+            **correlation_headers(urn, reference),
         },
     )

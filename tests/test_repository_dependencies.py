@@ -8,8 +8,6 @@ from threading import Barrier
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from fastapi.testclient import TestClient
-
 import models
 from abstractions.abstraction import request_id
 from abstractions.dependency import in_request
@@ -22,6 +20,7 @@ from factories.model import ModelFactory
 from factories.repository import RepositoryFactory
 from models.product import Product
 from orchestrator.warehouse import Warehouse
+from scripts.client import ReferenceClient as TestClient
 
 
 class RepositoryDependencies(TestCase):

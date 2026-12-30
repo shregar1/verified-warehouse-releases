@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from configurations.transport import local_tls
+from constants.request_headers import FIELDS, parse_headers
 from middlewares.access import MAX_BODY
 from middlewares.security import security_headers, validate_transport
 
@@ -36,10 +37,17 @@ async function start(key) {
   form.hidden = true;
   msg.textContent = "Loading API…";
   try {
-    const auth = {'X-Alpha-Session': key};
+    const auth = {'X-Alpha-Session': key, 'X-Reference-ID': crypto.randomUUID()};
     const schema = await send('/openapi.json', {headers:auth});
     if (!schema.ok) throw Error("Session unavailable. Restart make swagger for a new code.");
     const spec = await schema.json();
+    // The paired client supplies a fresh reference on each Execute.
+    for (const operations of Object.values(spec.paths)) {
+      for (const operation of Object.values(operations)) {
+        if (operation.parameters) operation.parameters = operation.parameters.filter(
+          p => p.in !== 'header' || p.name.toLowerCase() !== 'x-reference-id');
+      }
+    }
     spec.paths['/refresh'].post.requestBody.content['application/json'].example =
       {products:['monthly_commercial_summary']};
     // Inject after Swagger has generated the displayed curl example.
@@ -48,6 +56,7 @@ async function start(key) {
       if (target.origin !== location.origin) throw Error("Local requests only");
       const headers = new Headers(init.headers || (url instanceof Request ? url.headers : {}));
       headers.set('X-Alpha-Session',key);
+      headers.set('X-Reference-ID',crypto.randomUUID());
       msg.textContent = "Sending " + target.pathname;
       try {
         const res = await send(url,{...init,headers,redirect:'error'});
@@ -76,15 +85,15 @@ if (sessionStorage.getItem('alpha-session')) start(sessionStorage.getItem('alpha
 """
 
 
-def forward(method, path, body, auth):
+def forward(method, path, body, auth, context_headers):
     context = local_tls()
     connection = (http.client.HTTPSConnection("127.0.0.1", 8000, timeout=120, context=context)
                   if context else http.client.HTTPConnection("127.0.0.1", 8000, timeout=120))
     with closing(connection) as conn:
-        conn.request(method, path, body, {"Authorization": auth, "Content-Type": "application/json"})
+        conn.request(method, path, body, {"Authorization": auth, "Content-Type": "application/json", **context_headers})
         with conn.getresponse() as res:
             headers = {k: v for k, v in res.getheaders()
-                       if k.lower() in {"content-type", "x-request-id", "x-transaction-urn", "x-reference-urn", "retry-after"}}
+                       if k.lower() in {"content-type", "x-request-id", "x-transaction-urn", "x-transaction-id", "x-reference-urn", "x-reference-id", "retry-after"}}
             return Response(res.read(), res.status, headers=headers)
 
 
@@ -138,6 +147,10 @@ def create_ui(operator, host, code, clock=monotonic):
         if not paired or clock() - started >= 3600 or not secrets.compare_digest(
                 request.headers.get("x-alpha-session", "").encode(), session.encode()):
             raise HTTPException(401)
+        _, error = parse_headers(request.headers)
+        if error:
+            raise HTTPException(400, error)
+        context_headers = {name: request.headers[name] for name, _, _ in FIELDS if name in request.headers}
         body = bytearray()
         async for chunk in request.stream():
             if len(body) + len(chunk) > MAX_BODY:
@@ -147,7 +160,7 @@ def create_ui(operator, host, code, clock=monotonic):
         status = 502
         try:
             raw = request.scope["raw_path"].decode("ascii")
-            response = await run_in_threadpool(forward, request.method, raw, bytes(body), auth)
+            response = await run_in_threadpool(forward, request.method, raw, bytes(body), auth, context_headers)
             status = response.status_code
             logger.info("request_id=%s", response.headers.get("x-request-id", "-"))
             return response

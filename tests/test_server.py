@@ -12,14 +12,13 @@ from threading import Event, Thread, Timer
 from unittest.mock import ANY, patch
 from urllib.request import Request, urlopen
 
-from fastapi.testclient import TestClient
-
 import main as server
 from application import create_app
 from constants.warehouse.product import PRODUCTS
 from demo import REPORT, SHARED
 from exceptions.warehouse import ContractError, StaleRelease
 from orchestrator.warehouse import Warehouse
+from scripts.client import ReferenceClient as TestClient
 
 HERE = Path(__file__).resolve().parents[1]
 
@@ -186,7 +185,7 @@ class ServerTests(unittest.TestCase):
                 log += line
                 if "Uvicorn running on" in line:
                     url = re.search(r"http://[\d.:]+", line)[0] + "/release"
-                    with urlopen(Request(url, headers={"Authorization": "Bearer read-test"}), timeout=60) as response:
+                    with urlopen(Request(url, headers={"Authorization": "Bearer read-test", "X-Reference-ID": "process-test"}), timeout=60) as response:
                         self.assertEqual(response.status, 200)
                     process.terminate()
         self.assertEqual(process.returncode, 0, log)

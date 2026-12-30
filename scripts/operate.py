@@ -17,6 +17,7 @@ from threading import Event
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
+from uuid import uuid4
 
 import duckdb
 
@@ -110,6 +111,7 @@ def probe(reader, operator):
 
     def get(path, token=None):
         headers = {"Authorization": "Bearer " + token} if token else {}
+        headers["X-Reference-ID"] = uuid4().hex
         request = Request(f"{scheme}://127.0.0.1:8000" + path, headers=headers)
         with opener.open(request, timeout=5) as response:
             body = json.load(response)

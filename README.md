@@ -133,8 +133,21 @@ for login and `data.id` for releases. On errors, use the HTTP status,
 }
 ```
 
-The server generates `transactionUrn`. An optional validated
-`X-Reference-URN` or client `X-Request-ID` supplies a separate reference.
+Every HTTP API request, including health checks and login where applicable,
+must send one `X-Reference-ID`. Use 1–128 ASCII letters, digits or characters
+from `._:-`. A missing, duplicate or invalid reference returns HTTP 400.
+The server generates a transaction identifier for each attempt and returns it
+in `X-Transaction-ID` and `X-Transaction-URN`. Both `X-Reference-ID` and
+`X-Reference-URN` echo the validated client reference. Rejected references
+produce empty reference headers.
+
+Optional `Idempotency-Key` and `X-Device-Fingerprint` values are logged for
+correlation. Use opaque identifiers of up to 255 characters from
+`A-Z a-z 0-9 : . _ ~ + / = -` without spaces. Keep credentials and personal
+data out of these fields. Only `Idempotency-Key` is recognized for retries.
+Logging it alone does not prevent a repeated operation.
+
+The paired Swagger client supplies a fresh reference automatically.
 Failed requests return `FAILED` and an empty data object. Application
 exceptions live in `exceptions/app/`. Controllers map them to HTTP through
 `exceptions/http/`. See [upgrade steps](OPERATIONS.md#record-and-response-migration).

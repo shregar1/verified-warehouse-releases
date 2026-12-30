@@ -4,7 +4,6 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 from starlette.datastructures import Headers
 
 from application import create_app
@@ -13,6 +12,7 @@ from controllers.api.v1 import CONTROLLERS
 from decorators.access import Role, RoutePolicy
 from exceptions.app import RateLimited
 from middlewares.security import validate_transport
+from scripts.client import ReferenceClient as TestClient
 from utilities.budget import PrincipalBudget
 
 

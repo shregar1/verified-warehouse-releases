@@ -3,12 +3,11 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock
 
-from fastapi.testclient import TestClient
-
 from application import create_app
 from controllers.api.v1 import CONTROLLERS
 from dependencies.services import releases
 from factories.orchestrator import OrchestratorFactory
+from scripts.client import ReferenceClient as TestClient
 
 
 class OrchestrationTests(TestCase):

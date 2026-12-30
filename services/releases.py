@@ -12,7 +12,7 @@ from exceptions.warehouse import ContractError, PublicationError, StaleRelease
 from utilities.budget import Budget
 from utilities.tracing import stage
 
-logger = logging.getLogger("server")
+logger = logging.getLogger(__name__)
 
 
 def _rows(rows):

@@ -2,12 +2,21 @@
 
 import logging
 
-from abstractions.abstraction import ILayer, actor, request_id
+from abstractions.abstraction import (
+    ILayer,
+    actor,
+    reference_urn,
+    request_fields,
+    request_id,
+)
 
 
 class RequestFilter(logging.Filter):
     def filter(self, record):
         record.request_id = record.urn = getattr(record, "urn", request_id.get())
+        record.reference_id = record.reference_urn = getattr(record, "reference_id", reference_urn.get()) or "-"
+        for field in ("idempotency_key", "device_fingerprint"):
+            setattr(record, field, getattr(record, field, None) or request_fields.get().get(field) or "-")
         for field in ("user_id", "user_urn", "user_type_id"):
             setattr(record, field, getattr(record, field, None) or getattr(actor.get(),field,None) or "-")
         return True

@@ -10,11 +10,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fastapi.routing import APIRoute
-from fastapi.testclient import TestClient
 
 from application import create_app
 from demo import REPORT, SALES, SHARED
 from orchestrator.warehouse import Warehouse
+from scripts.client import ReferenceClient as TestClient
 
 SHIP = "daily_shipmode_performance"
 # Independent of the coordinator's graph traversal so a missing rebuild is observable.
@@ -79,6 +79,8 @@ class SimulationRunner:
         body = response.json()
         check("envelope status", body["status"], "SUCCESS" if status < 400 else "FAILED")
         check("transaction URN", body["transactionUrn"], response.headers["x-transaction-urn"])
+        check("client reference", response.headers["x-reference-id"], response.request.headers["x-reference-id"])
+        check("transaction ID", response.headers["x-transaction-id"], body["transactionUrn"])
         check("reference URN", body["referenceUrn"], response.headers["x-reference-urn"])
         yield body["data"]
         self.called.add((method, response.request.url.path))

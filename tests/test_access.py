@@ -6,11 +6,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from fastapi.testclient import TestClient
-
 from application import create_app
 from exceptions.warehouse import ContractError, PublicationError
 from middlewares.access import MAX_BODY
+from scripts.client import ReferenceClient as TestClient
 from services.accounts import SESSION_SECONDS
 
 
@@ -115,7 +114,7 @@ class AccessTests(unittest.TestCase):
         self.warehouse.reader.side_effect = PublicationError(private)
         self.warehouse.prune.side_effect = ContractError(private)
         self.warehouse.active.side_effect = RuntimeError(private)
-        with self.assertLogs("server"):
+        with self.assertLogs("services.releases"):
             responses = [self.client.get("/release", headers=self.admin),
                          self.client.post("/refresh", headers=self.admin, json={}),
                          self.client.get("/health"),

@@ -14,12 +14,12 @@ from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
-from fastapi.testclient import TestClient
 from loguru import logger
 
 from abstractions.abstraction import configure_layer_logging, request_id
 from application import create_app
 from configurations.transport import tls_options
+from scripts.client import ReferenceClient as TestClient
 from utilities.privacy import sanitize
 
 

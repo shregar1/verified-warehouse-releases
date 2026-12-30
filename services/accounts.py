@@ -15,7 +15,7 @@ from models.identity import Identity
 from repositories.accounts import AccountRepository
 from utilities.tracing import stage
 
-logger = logging.getLogger("accounts")
+logger = logging.getLogger(__name__)
 SESSION_SECONDS = 8 * 3600
 
 

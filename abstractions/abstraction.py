@@ -11,6 +11,7 @@ from loguru import logger
 
 request_id = ContextVar("request_id", default="-")
 reference_urn = ContextVar("reference_urn", default=None)
+request_fields = ContextVar("request_fields", default={})
 actor = ContextVar("actor", default=None)
 _parent = ContextVar("parent_step", default="-")
 _bridge = None
@@ -30,6 +31,10 @@ def configure_layer_logging():
             record["message"],
             extra={
                 "urn": fields["urn"],
+                "idempotency_key": fields["idempotency_key"],
+                "device_fingerprint": fields["device_fingerprint"],
+                "reference_id": fields["reference_id"],
+                "reference_urn": fields["reference_urn"],
                 "parent_step": fields["parent"],
                 "user_id": fields["user_id"],
                 "user_urn": fields["user_urn"],
@@ -52,6 +57,18 @@ class ILayer(ABC):
         return request_id.get()
 
     @property
+    def reference_id(self):
+        return reference_urn.get()
+
+    @property
+    def idempotency_key(self):
+        return request_fields.get().get("idempotency_key")
+
+    @property
+    def device_fingerprint(self):
+        return request_fields.get().get("device_fingerprint")
+
+    @property
     def logger(self):
         return self.bound_logger(type(self).__name__)
 
@@ -60,6 +77,9 @@ class ILayer(ABC):
         identity = actor.get()
         return logger.bind(
             urn=request_id.get(),
+            idempotency_key=request_fields.get().get("idempotency_key"),
+            device_fingerprint=request_fields.get().get("device_fingerprint"),
+            reference_id=reference_urn.get(),
             reference_urn=reference_urn.get(),
             user_id=getattr(identity, "user_id", None),
             user_urn=getattr(identity, "user_urn", None),
@@ -83,7 +103,7 @@ class ILayer(ABC):
             if _bridge is None:
                 # Library callers control their own logging configuration.
                 logging.getLogger(channel).log(
-                    level, message, extra={"urn": request_id.get(), "parent_step": parent}
+                    level, message, extra={"urn": request_id.get(), **request_fields.get(), "reference_urn": reference_urn.get(), "parent_step": parent}
                 )
             else:
                 bound.log(logging.getLevelName(level), message)
