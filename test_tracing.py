@@ -1,0 +1,56 @@
+import logging
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from demo import REPORT
+from server import create_app
+from tracing import RequestFilter, request_id
+from warehouse import Warehouse
+from products import PRODUCTS
+
+
+class TraceTests(unittest.TestCase):
+    def test_correlation_rollback_retry_and_redaction(self):
+        with TemporaryDirectory() as folder:
+            w = Warehouse(Path(folder)/"test.duckdb", 0.01)
+            try:
+                base = w.publish(w.build(w.active(), ()))
+                secret = "do-not-log-this-secret"
+                with TestClient(create_app(w, "read", secret), raise_server_exceptions=False,
+                                headers={"Authorization": "Bearer " + secret}) as client:
+                    with self.assertLogs(level="INFO") as log:
+                        handler = logging.getLogger().handlers[0]
+                        handler.addFilter(RequestFilter())
+                        broken = replace(PRODUCTS[REPORT], reference="SELECT 1 AS incorrect")
+                        with patch.dict(PRODUCTS, {REPORT: broken}):
+                            error = client.post("/refresh", json={"products": [REPORT]})
+                        self.assertEqual(error.status_code, 500)
+                        self.assertEqual(w.active().id, base.id)
+                        ok = client.post("/refresh", json={"products": [REPORT]})
+                        self.assertEqual(ok.status_code, 200)
+                        with patch.object(w, "active", side_effect=RuntimeError(secret)):
+                            failure = client.get("/health")
+                        self.assertEqual(failure.status_code, 500)
+                        bad = client.post("/auth/login", json={"password": secret, "username": "unknown"})
+                        self.assertEqual(bad.status_code, 401)
+                    self.assertEqual(request_id.get(), "-")
+                    self.assertEqual(len({r.headers["x-request-id"] for r in [ok, error, failure, bad]}), 4)
+                    def lines(response):
+                        return "\n".join(r.getMessage() for r in log.records
+                                         if r.request_id == response.headers["x-request-id"])
+                    self.assertIn("stage=verify outcome=ContractError", lines(error))
+                    self.assertNotIn("PUBLISHED", lines(error))
+                    self.assertIn("stage=accounts.login", lines(bad))
+                    self.assertIn("status=500", lines(failure))
+                    self.assertEqual(lines(ok).count("REUSED "), 3)
+                    self.assertIn("VERIFIED ", lines(ok))
+                    self.assertIn("PUBLISHED ", lines(ok))
+                    self.assertIn("stage=authorize", lines(ok))
+                    self.assertNotIn(secret, "\n".join(log.output))
+            finally:
+                w.close()

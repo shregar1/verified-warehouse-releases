@@ -1,11 +1,14 @@
 """Single-process origin controls. Never trust client-supplied forwarding headers."""
 
 import asyncio
+import logging
 import math
 import os
 import secrets
 from collections import deque
 from threading import Lock
+from time import monotonic
+from uuid import uuid4
 
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
@@ -13,6 +16,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 
 from accounts import Identity
+from tracing import request_id, stage
+
+logger = logging.getLogger(__name__)
 
 MAX_BODY = 8192
 NO_STORE = {"Cache-Control": "no-store"}
@@ -89,14 +95,43 @@ class Access:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
+        rid = uuid4().hex
+        reset = request_id.set(rid)
+        scope.setdefault("state", {})["request_id"] = rid
+        started = monotonic()
+        status = None
+
         async def private(message):
+            nonlocal status
             if message["type"] == "http.response.start":
-                MutableHeaders(scope=message).update(NO_STORE)
+                status = message["status"]
+                headers = MutableHeaders(scope=message)
+                headers.update(NO_STORE)
+                headers["X-Request-ID"] = rid
             await send(message)
 
+        try:
+            await self.dispatch(scope, receive, private)
+        except Exception as error:
+            logger.error("request failed error=%s", type(error).__name__)
+            status = status or 500
+            raise
+        finally:
+            try:
+                route = getattr(scope.get("route"), "path", None)
+                if not route:
+                    route = scope["path"] if scope["path"] in ("/refresh", "/release", "/health", "/docs",
+                            "/products", "/openapi.json", "/auth/me", "/auth/users", "/auth/login", "/auth/logout") else "-"
+                logger.info("method=%s route=%s status=%s elapsed_ms=%.1f", scope["method"], route,
+                            status, (monotonic() - started) * 1000)
+            finally:
+                request_id.reset(reset)
+
+    async def dispatch(self, scope, receive, private):
         headers = Headers(scope=scope)
         try:
-            await self.authorize(scope, headers)
+            with stage(logger, "authorize"):
+                await self.authorize(scope, headers)
             lengths = headers.getlist("content-length") or ["0"]
             if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal():
                 raise HTTPException(400, "Invalid content length")
@@ -123,4 +158,5 @@ class Access:
                 raise HTTPException(413, "Request too large", headers={"Connection": "close"})
             return message
 
-        await self.app(scope, bounded_receive, private)
+        with stage(logging.getLogger("server"), "api"):
+            await self.app(scope, bounded_receive, private)

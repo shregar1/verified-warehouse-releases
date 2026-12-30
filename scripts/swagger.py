@@ -1,0 +1,170 @@
+"""Short-lived, paired Swagger UI for the local Alpha operator."""
+import http.client
+import json
+import logging
+import secrets
+import socket
+import threading
+from contextlib import closing
+from pathlib import Path
+from time import monotonic
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response
+from starlette.concurrency import run_in_threadpool
+
+from access import MAX_BODY
+
+ROOT = Path.home() / "Library/Application Support/Alpha"
+ASSETS = ROOT / "swagger/node_modules/swagger-ui-dist"
+logger = logging.getLogger(__name__)
+PAGE = """<!doctype html><meta charset="utf-8"><title>Alpha · Local Swagger</title>
+<link rel="stylesheet" href="/swagger-ui.css">
+<style>body{font:16px system-ui;margin:0}header{padding:18px;background:#123047;color:white}
+input,button{font:inherit;padding:6px}#msg{margin-left:16px}</style>
+<header>Alpha · Local Swagger
+<form id="pair"><label>One-time code <input type="password" autocomplete="off" required></label>
+<button>Connect</button></form><span id="msg"></span></header><div id="swagger-ui"></div>
+<script src="/swagger-ui-bundle.js"></script><script src="/client.js"></script>"""
+CLIENT = """
+const form = document.querySelector('#pair'), msg = document.querySelector('#msg');
+const send = window.fetch.bind(window);
+async function start(key) {
+  form.hidden = true;
+  msg.textContent = "Loading API…";
+  try {
+    const auth = {'X-Alpha-Session': key};
+    const schema = await send('/openapi.json', {headers:auth});
+    if (!schema.ok) throw Error("Session unavailable. Restart make swagger for a new code.");
+    const spec = await schema.json();
+    spec.paths['/refresh'].post.requestBody.content['application/json'].example =
+      {products:['monthly_commercial_summary']};
+    // Inject after Swagger has generated the displayed curl example.
+    window.fetch = async (url, init={}) => {
+      const target = new URL(url instanceof Request ? url.url : url, location.href);
+      if (target.origin !== location.origin) throw Error("Local requests only");
+      const headers = new Headers(init.headers || (url instanceof Request ? url.headers : {}));
+      headers.set('X-Alpha-Session',key);
+      msg.textContent = "Sending " + target.pathname;
+      try {
+        const res = await send(url,{...init,headers,redirect:'error'});
+        msg.textContent = target.pathname + ' · HTTP ' + res.status +
+          ' · Request ' + (res.headers.get('x-request-id') || 'did not reach Alpha');
+        return res;
+      } catch (e) {msg.textContent = 'Local request failed. Check the server.'; throw e;}
+    };
+    SwaggerUIBundle({spec,dom_id:'#swagger-ui',validatorUrl:null,deepLinking:true,
+                     presets:[SwaggerUIBundle.presets.apis],showMutatedRequest:false});
+    msg.textContent = 'Connected as operator · Local changes are live';
+  } catch(e) {msg.textContent=e.message;form.hidden=false;}
+}
+form.onsubmit = async event => {
+  event.preventDefault();
+  const input=form.querySelector('input');
+  try {
+    const res=await send('/pair',{method:'POST',headers:{'X-Alpha-Code':input.value}});
+    if (!res.ok) throw Error('Invalid or expired pairing code');
+    const key=await res.text();
+    sessionStorage.setItem('alpha-session',key);
+    await start(key);
+  } catch(e) {msg.textContent=e.message;} finally {input.value='';}
+};
+if (sessionStorage.getItem('alpha-session')) start(sessionStorage.getItem('alpha-session'));
+"""
+
+
+def forward(method, path, body, auth):
+    with closing(http.client.HTTPConnection("127.0.0.1", 8000, timeout=120)) as conn:
+        conn.request(method, path, body, {"Authorization": auth, "Content-Type": "application/json"})
+        with conn.getresponse() as res:
+            headers = {k: v for k, v in res.getheaders()
+                       if k.lower() in {"content-type", "x-request-id", "retry-after"}}
+            return Response(res.read(), res.status, headers=headers)
+
+
+def create_ui(operator, host, code, clock=monotonic):
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    session = secrets.token_urlsafe(32)
+    started = clock()
+    attempts = 0
+    paired = False
+
+    @app.middleware("http")
+    async def protect(request, call_next):
+        headers = request.headers
+        if headers.get("host") != host or headers.get("origin", "http://" + host) != "http://" + host:
+            return Response(status_code=403)
+        result = await call_next(request)
+        result.headers["Cache-Control"] = "no-store"
+        result.headers["Content-Security-Policy"] = ("default-src 'self'; connect-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+        return result
+
+    @app.get("/docs")
+    async def docs():
+        return HTMLResponse(PAGE)
+
+    @app.get("/client.js")
+    async def client():
+        return Response(CLIENT, media_type="text/javascript")
+
+    @app.get("/swagger-ui-bundle.js")
+    @app.get("/swagger-ui.css")
+    async def asset(request: Request):
+        return FileResponse(ASSETS / request.url.path[1:])
+
+    @app.post("/pair")
+    async def pair(request: Request):
+        nonlocal attempts, paired
+        attempts += 1
+        if paired or attempts > 5 or clock() - started >= 300 or not secrets.compare_digest(
+                request.headers.get("x-alpha-code", "").encode(), code.encode()):
+            raise HTTPException(403)
+        paired = True
+        return Response(session, media_type="text/plain")
+
+    @app.api_route("/{path:path}", methods=["GET", "POST", "DELETE"])
+    async def proxy(path: str, request: Request):
+        if not paired or clock() - started >= 3600 or not secrets.compare_digest(
+                request.headers.get("x-alpha-session", "").encode(), session.encode()):
+            raise HTTPException(401)
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > MAX_BODY:
+                raise HTTPException(413)
+            body.extend(chunk)
+        auth = request.headers.get("authorization", "Bearer " + operator)
+        status = 502
+        try:
+            raw = request.scope["raw_path"].decode("ascii")
+            response = await run_in_threadpool(forward, request.method, raw, bytes(body), auth)
+            status = response.status_code
+            logger.info("request_id=%s", response.headers.get("x-request-id", "-"))
+            return response
+        except (OSError, http.client.HTTPException) as error:
+            logger.error("Local API unavailable error=%s", type(error).__name__)
+            raise HTTPException(502, "Local API unavailable") from error
+        finally:
+            logger.info("Swagger method=%s status=%d", request.method, status)
+
+    return app
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if not all((ASSETS / f).is_file() for f in ("swagger-ui-bundle.js", "swagger-ui.css")):
+        raise SystemExit("Install local assets with make swagger-assets")
+    operator = json.loads((ROOT / "credentials.json").read_text())["WAREHOUSE_OPERATOR_TOKEN"]
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        host = "127.0.0.1:%d" % sock.getsockname()[1]
+        code = secrets.token_hex(8)
+        server = uvicorn.Server(uvicorn.Config(create_ui(operator, host, code), access_log=False))
+        print(f"http://{host}/docs  One-time code (5 min): {code}", flush=True)
+        timer = threading.Timer(3600, lambda: setattr(server, "should_exit", True))
+        timer.start()
+        try:
+            server.run(sockets=[sock])
+        finally:
+            timer.cancel()

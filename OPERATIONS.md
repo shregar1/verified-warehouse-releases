@@ -65,7 +65,7 @@ install the reviewed code in the private directory.
 ```sh
 umask 077
 mkdir -p "$root/app/scripts"
-cp accounts.py access.py server.py warehouse.py products.py pyproject.toml uv.lock "$root/app/"
+cp accounts.py access.py tracing.py server.py warehouse.py products.py pyproject.toml uv.lock "$root/app/"
 cp scripts/__init__.py scripts/operate.py "$root/app/scripts/"
 (cd "$root/app" && uv sync --locked --no-dev --python 3.14)
 launchctl bootstrap "gui/$(id -u)" "$agent"
@@ -141,3 +141,19 @@ Use [outcome-based checks](https://www.anthropic.com/research/demystifying-evals
 for recovery. Check the release actually being served after restarting,
 the data in the backup and whether access was revoked. Neither an AI
 provider nor an external decision service is required to restart Alpha.
+
+## Testing through local Swagger
+
+Run `make swagger-assets` once to install the pinned Swagger UI package, then
+`make swagger` from this checkout. Open the printed loopback address and enter
+the single-use code within five minutes. Keep that terminal running. The client
+stops after one hour or when you press Ctrl-C. Reloading the same tab retains
+the session. Close the tab and stop the command when finished.
+
+The paired window has operator access to the live local service. Swagger's
+Authorize button can override it with a user session. Clearing that override
+returns to operator access. The monthly summary is the default refresh example.
+Review the body before executing. The UI shows the HTTP status and request ID.
+Search for that ID in `~/Library/Application Support/Alpha/logs/service.log`
+to match the request to its build, verification and publication events.
+A PRUNED line counts discarded versions. REUSED lists unchanged artifacts.

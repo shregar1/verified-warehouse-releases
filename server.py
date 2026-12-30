@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from access import Access, Budget, NO_STORE, service_tokens
 from accounts import Accounts
 from products import PRODUCTS
+from tracing import RequestFilter, stage
 from warehouse import ContractError, PublicationError, StaleRelease, Warehouse
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,8 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
 
     @app.exception_handler(Exception)
     async def internal_error(request, error):
-        return JSONResponse({"detail": "Internal server error"}, 500, headers=NO_STORE)
+        return JSONResponse({"detail": "Internal server error"}, 500,
+                            headers={**NO_STORE, "X-Request-ID": request.state.request_id})
 
     app.post("/auth/users", status_code=201)(accounts.create)
     app.delete("/auth/users/{username}")(accounts.remove)
@@ -77,7 +79,7 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
         try:
             return warehouse.reader()
         except PublicationError as error:
-            logger.warning("Release unavailable", exc_info=True)
+            logger.warning("Release unavailable error=%s", type(error).__name__)
             raise HTTPException(503, "Release unavailable") from error
 
     @app.get("/health")
@@ -97,6 +99,7 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
         }
 
     @app.get("/products/{name}")
+    @stage(logger, "product")
     def product(name: str):
         if name not in PRODUCTS:
             raise HTTPException(404, "Unknown product")
@@ -113,6 +116,7 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
         }
 
     @app.post("/refresh")
+    @stage(logger, "refresh")
     def refresh(body: Refresh):
         unknown = sorted(set(body.products) - PRODUCTS.keys())
         if unknown:
@@ -122,15 +126,16 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
             raise HTTPException(409, "Another refresh is running")
         try:
             builds.take()
+            logger.info("refresh requested=%s", sorted(set(body.products)))
             # Before the build, so versions that earlier refreshes superseded or abandoned go first.
             warehouse.prune()
             candidate = warehouse.build(warehouse.active(), body.products)
             return _release(warehouse.publish(candidate))
         except StaleRelease as error:
-            logger.warning("Stale refresh", exc_info=True)
+            logger.warning("Stale refresh")
             raise HTTPException(409, "Release changed, retry refresh") from error
         except (ContractError, PublicationError) as error:
-            logger.exception("Refresh failed")
+            logger.error("Refresh failed error=%s", type(error).__name__)
             raise HTTPException(500, "Refresh failed") from error
         finally:
             refreshing.release()
@@ -158,7 +163,18 @@ def main():
         service_tokens(token, operator)
     except ValueError as error:
         parser.error(str(error))
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    # Uvicorn would otherwise log a second traceback containing arbitrary exception text.
+    def redact_exception(record):
+        if record.exc_info:
+            record.exc_info = None
+            record.exc_text = None
+        return True
+
+    logging.getLogger("uvicorn.error").addFilter(redact_exception)
+    handler = logging.StreamHandler()
+    handler.addFilter(RequestFilter())
+    logging.basicConfig(level=logging.INFO, handlers=[handler],
+                        format="%(asctime)s %(levelname)s %(name)s request_id=%(request_id)s %(message)s")
 
     args.db.parent.mkdir(parents=True, exist_ok=True)
     warehouse = Warehouse(args.db, args.scale)
@@ -173,7 +189,7 @@ def main():
     for stop in (signal.SIGINT, signal.SIGTERM):
         signal.signal(stop, signal.SIG_IGN)
     # workers=1: the warehouse allows one process, whatever WEB_CONCURRENCY says.
-    uvicorn.run(app, host=args.host, port=args.port, workers=1, limit_concurrency=64)
+    uvicorn.run(app, host=args.host, port=args.port, workers=1, limit_concurrency=64, access_log=False)
 
 
 if __name__ == "__main__":

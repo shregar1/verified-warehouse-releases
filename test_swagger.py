@@ -1,0 +1,34 @@
+import unittest
+from unittest.mock import patch
+
+from fastapi import Response
+from fastapi.testclient import TestClient
+
+from scripts.swagger import create_ui
+
+
+class SwaggerTests(unittest.TestCase):
+    def test_pairing_and_expiry(self):
+        host = "127.0.0.1:9911"
+        now = [0]
+        app = create_ui("private", host, "once", lambda: now[0])
+        with TestClient(app, base_url="http://" + host) as client, patch("scripts.swagger.forward") as send:
+            self.assertEqual(client.get("/openapi.json").status_code, 401)
+            self.assertNotIn("private", client.get("/docs").text)
+            code = {"X-Alpha-Code": "once"}
+            self.assertEqual(client.post("/pair", headers={**code, "Origin": "https://example.org"}).status_code, 403)
+            pair = client.post("/pair", headers=code)
+            self.assertEqual(pair.status_code, 200)
+            self.assertEqual(client.post("/pair", headers=code).status_code, 403)
+            headers = {"X-Alpha-Session": pair.text}
+            send.assert_not_called()
+            send.return_value = Response("{}", headers={"x-request-id": "id"})
+            response = client.post("/refresh", headers=headers, content=b'{"products":["monthly_commercial_summary"]}')
+            self.assertEqual(response.headers["x-request-id"], "id")
+            send.assert_called_once_with("POST", "/refresh", b'{"products":["monthly_commercial_summary"]}', "Bearer private")
+            send.side_effect = OSError("private")
+            failure = client.get("/release", headers=headers)
+            self.assertEqual(failure.status_code, 502)
+            self.assertNotIn("private", failure.text)
+            now[0] = 3601
+            self.assertEqual(client.get("/release", headers=headers).status_code, 401)

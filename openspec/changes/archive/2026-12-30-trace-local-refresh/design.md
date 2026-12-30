@@ -1,0 +1,1 @@
+Use a short-lived, paired loopback Swagger client with local assets. Keep service credentials server-side. Use a context variable and copy its context to each worker. Record operation, elapsed time, error class and status. Propagate failures and preserve transaction rollback and lock cleanup.

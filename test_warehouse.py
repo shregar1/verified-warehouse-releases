@@ -171,11 +171,14 @@ warehouse.build(warehouse.active(), (SALES,))
                 yield
                 raise InterruptedError("Stopped after updating the pointer")
 
-        with patch("warehouse.transaction", fail_before_commit), self.assertNoLogs("warehouse", "INFO"):
+        with patch("warehouse.transaction", fail_before_commit), self.assertLogs("warehouse", "INFO") as logs:
             for write in (lambda: warehouse.publish(candidate), warehouse.prune):  # prune would drop the candidate
                 with self.assertRaises(InterruptedError):
                     write()
 
+        self.assertNotIn("PUBLISHED", "\n".join(logs.output))
+        self.assertNotIn("PRUNED", "\n".join(logs.output))
+        self.assertEqual(sum("outcome=InterruptedError" in line for line in logs.output), 2)
         self.assertEqual(warehouse.reader().release, self.base)
         with warehouse.connection() as connection:
             self.assertEqual(connection.execute("SELECT count(*) FROM release").fetchone(), (1,))
@@ -422,12 +425,12 @@ with patch("warehouse.transaction", crash):
         expected = pinned.sample(REPORT)
         with self.assertLogs("warehouse", "INFO") as logs:
             release = warehouse.publish(warehouse.build(self.base, (SHARED,)))
-        self.assertIn(f"PUBLISHED {release.id} replacing {self.base.id}", logs.output[-1])
+        self.assertIn(f"PUBLISHED {release.id} replacing {self.base.id}", "\n".join(logs.output))
         waiting = warehouse.build(release, (SALES,))
 
         with self.assertLogs("warehouse", "INFO") as logs:
             self.assertEqual(warehouse.prune(), 2)  # what the unpublished build created
-        self.assertIn("PRUNED 2", logs.output[-1])
+        self.assertIn("PRUNED 2", "\n".join(logs.output))
         self.assertEqual(pinned.sample(REPORT), expected)
         with self.assertRaisesRegex(PublicationError, "missing"):
             warehouse.publish(waiting)
@@ -438,7 +441,7 @@ with patch("warehouse.transaction", crash):
         release = warehouse.publish(warehouse.build(release, ()))  # rebuilds nothing
         with self.assertLogs("warehouse", "INFO") as logs:
             self.assertEqual(warehouse.prune(), 0)  # only the record of the release before is left to remove
-        self.assertIn("PRUNED 0", logs.output[-1])
+        self.assertIn("PRUNED 0", "\n".join(logs.output))
         with warehouse.connection() as connection:
             self.assertEqual(connection.execute("""
                 SELECT (SELECT count(*) FROM duckdb_tables() WHERE table_name LIKE 'artifact\\_%' ESCAPE '\\'),

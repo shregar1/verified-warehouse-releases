@@ -1,6 +1,7 @@
 """Local accounts and revocable bearer sessions, independent of warehouse releases."""
 
 import hashlib
+import logging
 import os
 import secrets
 import sqlite3
@@ -12,6 +13,10 @@ from typing import Annotated, Literal
 
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field, SecretStr
+
+from tracing import stage
+
+logger = logging.getLogger(__name__)
 
 SESSION_SECONDS = 8 * 3600
 Username = Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_.-]{2,63}$")]
@@ -65,6 +70,7 @@ class Accounts:
             db.execute("PRAGMA foreign_keys = ON")
             yield db
 
+    @stage(logger, "accounts.verifier")
     def verifier(self, password, salt):
         if not self.hash_slots.acquire(blocking=False):
             raise HTTPException(429, "Try again later", headers={"Retry-After": "1"})
@@ -74,6 +80,7 @@ class Accounts:
         finally:
             self.hash_slots.release()
 
+    @stage(logger, "accounts.identify")
     def identify(self, token):
         key = digest(token)
         with self.connection() as db:
@@ -83,6 +90,7 @@ class Accounts:
             """, (key, time())).fetchone()
         return Identity(*row, key) if row else None
 
+    @stage(logger, "accounts.create")
     def create(self, user: NewUser):
         salt = secrets.token_bytes(16)
         verifier = self.verifier(user.password, salt)
@@ -95,6 +103,7 @@ class Accounts:
                 raise HTTPException(409, "Username already exists")
         return {"username": user.username, "role": user.role}
 
+    @stage(logger, "accounts.login")
     def login(self, credentials: Credentials):
         with self.connection() as db:
             row = db.execute("SELECT id, salt, verifier FROM users WHERE username = ?",
@@ -115,6 +124,7 @@ class Accounts:
                 raise HTTPException(401, "Invalid credentials")
         return {"access_token": token, "token_type": "bearer", "expires_in": SESSION_SECONDS}
 
+    @stage(logger, "accounts.remove")
     def remove(self, username: Username, request: Request):
         if username == request.state.identity.username:
             raise HTTPException(409, "Cannot remove your own account")
@@ -123,6 +133,7 @@ class Accounts:
                 raise HTTPException(404, "User not found")
         return {"removed": username}
 
+    @stage(logger, "accounts.logout")
     def logout(self, request: Request):
         key = request.state.identity.session
         if key is None:

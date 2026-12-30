@@ -6,6 +6,7 @@ import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from contextvars import copy_context
 from dataclasses import dataclass
 from math import isfinite
 from threading import Lock
@@ -17,6 +18,7 @@ from weakref import WeakKeyDictionary
 import duckdb
 
 from products import PRODUCTS, dependency_levels
+from tracing import stage
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +78,7 @@ class Reader:
     def sample(self, product):
         return self._read(product, "SELECT * FROM {} ORDER BY ALL LIMIT 3")
 
+    @stage(logger, "read")
     def _read(self, product, query):
         table = self.release.artifacts[product]
         with self.warehouse.connection() as connection:
@@ -106,11 +109,13 @@ class Warehouse:
     def connection(self):
         return self.database.cursor()
 
+    @stage(logger, "checkpoint")
     def checkpoint(self):
         """Flush the write-ahead log after requests have drained."""
         with self.connection() as connection:
             connection.execute("CHECKPOINT")
 
+    @stage(logger, "initialize")
     def _initialize(self):
         with self.connection() as connection, transaction(connection):
             connection.execute("""
@@ -135,6 +140,7 @@ class Warehouse:
             connection.execute("INSERT INTO source_snapshot VALUES (?, ?)", [source, self.scale])
             return source
 
+    @stage(logger, "active")
     def active(self):
         with self.connection() as connection:
             release_id, manifest = connection.execute("""
@@ -143,6 +149,7 @@ class Warehouse:
             """).fetchone()
         return Release(release_id, MappingProxyType(json.loads(manifest) if manifest else {}))
 
+    @stage(logger, "reader")
     def reader(self):
         # Under the lock so prune cannot run between reading the release and pinning it.
         with self.publish_lock:
@@ -153,6 +160,7 @@ class Warehouse:
             self.pins[reader] = release.artifacts
         return reader
 
+    @stage(logger, "build")
     def build(self, base, refresh, *, log=logger.info):
         levels = list(dependency_levels())
         refresh = set(refresh)
@@ -170,12 +178,16 @@ class Warehouse:
                     needs_rebuild = not self._has_current_evidence(name, catalog.get(manifest.get(name)))
                     if needs_rebuild or name in refresh or rebuilt.intersection(product.dependencies):
                         inputs = {dep: manifest[dep] for dep in product.dependencies}
-                        pending[name] = pool.submit(self._build_product, name, inputs, log)
+                        pending[name] = pool.submit(copy_context().run, self._build_product, name, inputs, log)
+                    else:
+                        logger.info("REUSED %s %s", name, manifest[name])
                 for name, future in pending.items():
                     manifest[name] = future.result()
                     rebuilt.add(name)
+        logger.info("base=%s rebuilt=%s reused=%s", base.id, sorted(rebuilt), sorted(PRODUCTS.keys() - rebuilt))
         return Candidate(base.id, MappingProxyType(manifest))
 
+    @stage(logger, "build_product")
     def _build_product(self, name, inputs, log):
         product = PRODUCTS[name]
         artifact = "artifact_" + uuid4().hex
@@ -191,6 +203,7 @@ class Warehouse:
         log(f"VERIFIED {monotonic():.3f} {name} {artifact} ({checks['rows']:,} rows)")
         return artifact
 
+    @stage(logger, "verify")
     def _verify(self, connection, name, artifact):
         product = PRODUCTS[name]
         connection.execute(f"CREATE TEMP TABLE raw_reference AS {product.reference}")
@@ -235,6 +248,7 @@ class Warehouse:
             checks.get(check) is True for check in ("schema", "grain", "reconciled")
         )
 
+    @stage(logger, "publish")
     def publish(self, candidate):
         manifest = dict(candidate.artifacts)
         release_id = uuid4().hex
@@ -257,6 +271,7 @@ class Warehouse:
         logger.info("PUBLISHED %s replacing %s", release_id, candidate.base_id)
         return Release(release_id, MappingProxyType(manifest))
 
+    @stage(logger, "prune")
     def prune(self):
         """Drop every artifact version that neither the active release nor a live reader holds.
 
