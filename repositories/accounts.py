@@ -4,6 +4,8 @@ import os
 import sqlite3
 from contextlib import closing, contextmanager
 
+from fastapi import Depends, params
+
 from abstractions.abstraction import ILayer
 from constants.model import Model
 from dependencies.model import ModelDependency
@@ -12,16 +14,24 @@ from models.identity import Identity
 
 
 class AccountRepository(ILayer):
-    def __init__(self, path, *, model: type[Identity] | None = None):
-        self.model = model or ModelDependency(Model.IDENTITY).resolve()
+    def __init__(
+        self, path, *, model: type[Identity] = Depends(ModelDependency(Model.IDENTITY)), initialize=True
+    ):
+        self.model = model.dependency.resolve() if isinstance(model, params.Depends) else model
         self.path = path
+        if initialize:
+            self.prepare(path)
+
+    @staticmethod
+    def prepare(path):
         # SQLite otherwise uses the process umask, which may allow other users to read.
         fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             os.fchmod(fd, 0o600)
         finally:
             os.close(fd)
-        with self.connection() as db:
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("PRAGMA foreign_keys = ON")
             migrate(db)
 
     @ILayer.step(__name__, "repository.accounts.principal")
@@ -34,7 +44,9 @@ class AccountRepository(ILayer):
         if row is None:
             return None
         username, role, user_id, user_urn, user_type_id = row
-        return self.principal(username, role, key, user_id=user_id, user_urn=user_urn, user_type_id=user_type_id)
+        return self.principal(
+            username, role, key, user_id=user_id, user_urn=user_urn, user_type_id=user_type_id
+        )
 
     @contextmanager
     def connection(self):

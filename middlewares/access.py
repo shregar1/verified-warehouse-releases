@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 
 from abstractions.abstraction import ILayer, actor, reference_urn
+from abstractions.dependency import dependency_scope
 from controllers.responses import failure
 from decorators.access import Role
 from exceptions.app import ApplicationError
@@ -103,6 +104,10 @@ class Access(ILayer):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
+        with dependency_scope(scope):
+            await self._request(scope, receive, send)
+
+    async def _request(self, scope, receive, send):
         rid = uuid4().hex
         reset = request_id.set(rid)
         headers = Headers(scope=scope)

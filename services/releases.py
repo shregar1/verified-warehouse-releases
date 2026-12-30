@@ -5,7 +5,7 @@ from threading import Lock
 
 from abstractions.abstraction import ILayer
 from constants.model import Model
-from dependencies.repository import RepositoryDependency
+from dependencies.repository import RepositoryBinding
 from dtos.request.refresh import Refresh
 from exceptions import app
 from exceptions.warehouse import ContractError, PublicationError, StaleRelease
@@ -23,11 +23,16 @@ def _rows(rows):
 class ReleaseService(ILayer):
     """One admission lock and build budget for every request to this app."""
 
-    def __init__(self, warehouse, clock, *, product_repository=None):
-        self.product_repository = product_repository or RepositoryDependency(Model.PRODUCT).resolve()
+    def __init__(self, warehouse, clock, *, product_repository=None, product_binding=None):
+        self._repository = product_repository
+        self._products = product_binding or RepositoryBinding(Model.PRODUCT, None)
         self.warehouse = warehouse
         self.refreshing = Lock()
         self.builds = Budget(10, clock)
+
+    @property
+    def product_repository(self):
+        return self._repository if self._repository is not None else self._products.get()
 
     @ILayer.step(__name__, "releases.reader")
     def reader(self):

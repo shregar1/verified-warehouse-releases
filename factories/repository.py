@@ -1,8 +1,8 @@
 from types import MappingProxyType
 
 from abstractions.abstraction import ILayer
+from abstractions.dependency import constructor_dependencies, resolve_dependency
 from constants.model import Model
-from dependencies.model import ModelDependency
 from factories.model import ModelFactory
 from repositories.accounts import AccountRepository
 from repositories.record import RecordRepository
@@ -22,10 +22,12 @@ class RepositoryFactory(ILayer):
     )
 
     def __init__(self, models: ModelFactory | None = None):
-        self.models = models or ModelFactory()
+        self.models = models
 
-    @ILayer.step(__name__, "repository.get_instance")
     def get_instance(self, key: Model, **kwargs):
-        repository = self.registry[key]
-        model = ModelDependency(key).resolve(self.models)
-        return repository(model=model, **kwargs)
+        with self.step(__name__, "repository.get_instance", model=key):
+            repository = self.registry[key]
+            for name, dependency in constructor_dependencies(repository):
+                if name not in kwargs:
+                    kwargs[name] = resolve_dependency(dependency, self.models)
+            return repository(**kwargs)

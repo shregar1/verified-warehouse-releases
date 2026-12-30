@@ -26,6 +26,6 @@ class ModelFactory(ILayer):
                 raise TypeError(f"Incompatible model for {key}")
             self._classes[key] = model
 
-    @ILayer.step(__name__, "model.get_class")
     def get_class(self, key: Model) -> type:
-        return self._classes[key]
+        with self.step(__name__, "model.get_class", model=key):
+            return self._classes[key]

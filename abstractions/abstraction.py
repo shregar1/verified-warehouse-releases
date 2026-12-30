@@ -70,13 +70,14 @@ class ILayer(ABC):
 
     @staticmethod
     @contextmanager
-    def step(channel, operation):
+    def step(channel, operation, *, model=None):
         reset = request_id.set(uuid4().hex) if request_id.get() == "-" else None
         parent = _parent.get()
         bound = ILayer.bound_logger(channel)
         token = _parent.set(operation)
         start = monotonic()
         outcome = "interrupted"
+        detail = f" model={model}" if model is not None else ""
 
         def emit(level, message):
             if _bridge is None:
@@ -88,7 +89,7 @@ class ILayer(ABC):
                 bound.log(logging.getLevelName(level), message)
 
         try:
-            emit(logging.INFO, f"stage={operation} event=starting parent={parent}")
+            emit(logging.INFO, f"stage={operation} event=starting parent={parent}{detail}")
             yield
             outcome = "ok"
         except Exception as error:
@@ -99,7 +100,7 @@ class ILayer(ABC):
                 elapsed = (monotonic() - start) * 1000
                 emit(
                     logging.INFO if outcome == "ok" else logging.WARNING,
-                    f"stage={operation} outcome={outcome} event=completed parent={parent} elapsed_ms={elapsed:.1f}",
+                    f"stage={operation} outcome={outcome} event=completed parent={parent} elapsed_ms={elapsed:.1f}{detail}",
                 )
             finally:
                 _parent.reset(token)

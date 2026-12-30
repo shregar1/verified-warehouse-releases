@@ -12,9 +12,8 @@ from constants.model import Model
 from controllers.api.v1 import CONTROLLERS
 from controllers.responses import failure
 from decorators.access import Role, RoutePolicy
-from dependencies.repository import RepositoryDependency
+from dependencies.repository import RepositoryBinding
 from exceptions.app import ApplicationError
-from factories.repository import RepositoryFactory
 from factories.services import Services
 from middlewares.access import Access
 from middlewares.security import security_headers
@@ -32,11 +31,11 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic, p
     credentials = CredentialsPolicy()
     if isinstance(warehouse, Warehouse):
         factory = warehouse.repository_factory
-        products = warehouse.product_repository
+        products = warehouse.product_binding
     else:
-        factory = RepositoryFactory()
-        products = RepositoryDependency(Model.PRODUCT).resolve(factory)
-    stores = SecurityStores(records=RepositoryDependency(Model.RECORD).resolve(factory))
+        factory = None
+        products = RepositoryBinding(Model.PRODUCT, factory)
+    stores = SecurityStores(repository_factory=factory)
     try:
         services = Services.build(warehouse, clock, policy.blocked_users, stores, factory, products)
     except BaseException:

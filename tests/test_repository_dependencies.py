@@ -1,20 +1,26 @@
+from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from inspect import isclass
 from pathlib import Path
 from pkgutil import walk_packages
 from tempfile import TemporaryDirectory
+from threading import Barrier
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
 import models
+from abstractions.abstraction import request_id
+from abstractions.dependency import in_request
 from application import create_app
 from constants.model import Model
 from constants.warehouse.product import PRODUCTS
+from dependencies.model import ModelDependency
 from dependencies.repository import RepositoryDependency
 from factories.model import ModelFactory
 from factories.repository import RepositoryFactory
+from models.product import Product
 from orchestrator.warehouse import Warehouse
 
 
@@ -55,13 +61,18 @@ class RepositoryDependencies(TestCase):
         self.assertIs(type(accounts.principal(None, "reader")), overrides[Model.IDENTITY])
         stores = services.accounts.stores
         self.assertIs(type(stores.records.new_record()), overrides[Model.RECORD])
-        with (
-            TestClient(app) as client,
-            patch.object(accounts, "principal", wraps=accounts.principal) as principal,
-        ):
+        seen = []
+
+        def principal(repository, username, role):
+            seen.append(repository)
+            return repository.model(username, role)
+
+        with TestClient(app) as client, patch.object(type(accounts), "principal", principal):
             result = client.get("/products", headers={"Authorization": "Bearer reader-token"})
             self.assertEqual(result.status_code, 200)
-            principal.assert_called_once_with(None, "reader")
+            self.assertEqual(len(seen), 1)
+            self.assertIsNot(seen[0], accounts)
+            self.assertIs(seen[0].model, overrides[Model.IDENTITY])
             with patch.object(stores, "redis", Mock()) as redis:
                 redis.eval.return_value = (1, 60)
                 stores.charge("test", 5)
@@ -75,3 +86,75 @@ class RepositoryDependencies(TestCase):
             ModelFactory({Model.IDENTITY: ModelFactory.registry[Model.PRODUCT]})
         with self.assertRaises(KeyError):
             RepositoryDependency("missing").resolve()
+
+    def test_concurrent_requests_share_only_their_own_dependencies(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        warehouse = Warehouse(root / "warehouse.db", 0.01)
+        self.addCleanup(warehouse.close)
+        app = create_app(warehouse, "read")
+        service = app.state.services.releases
+        barrier = Barrier(2)
+        observed = {}
+
+        def products():
+            repo = service.product_repository
+            barrier.wait(timeout=10)
+            observed[request_id.get()] = (repo, warehouse.product_repository)
+            return repo.products
+
+        app.dependency_overrides[ModelDependency(Model.PRODUCT)] = Mock(return_value=Product)
+        with (
+            TestClient(app) as client,
+            patch.object(service, "products", products),
+            ThreadPoolExecutor(2) as pool,
+        ):
+            responses = list(
+                pool.map(
+                    lambda _: client.get("/products", headers={"Authorization": "Bearer read"}), range(2)
+                )
+            )
+        self.assertEqual([r.status_code for r in responses], [200, 200])
+        self.assertEqual(set(observed), {r.headers["x-request-id"] for r in responses})
+        self.assertEqual(len({id(repo) for repo, _ in observed.values()}), 2)
+        for first, second in observed.values():
+            self.assertIs(first, second)
+        self.assertEqual(app.dependency_overrides[ModelDependency(Model.PRODUCT)].call_count, 2)
+        self.assertFalse(in_request())
+
+    def test_refresh_factory_traces_and_worker_reuse(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        warehouse = Warehouse(root / "warehouse.db", 0.01)
+        self.addCleanup(warehouse.close)
+        app = create_app(warehouse, "read", "operate")
+        seen = []
+        original = warehouse._build_product
+
+        def build(*args):
+            seen.append((request_id.get(), warehouse.candidates))
+            return original(*args)
+
+        with (
+            TestClient(app) as client,
+            patch.object(warehouse, "_build_product", build),
+            patch("repositories.accounts.migrate") as migrate,
+        ):
+            with self.assertLogs(level="INFO") as logs:
+                response = client.post(
+                    "/refresh",
+                    json={"products": ["monthly_commercial_summary"]},
+                    headers={"Authorization": "Bearer operate"},
+                )
+            migrate.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        urn = response.headers["x-request-id"]
+        self.assertEqual(len(seen), 4)
+        self.assertEqual({rid for rid, _ in seen}, {urn})
+        self.assertEqual(len({id(repo) for _, repo in seen}), 1)
+        for stage in ("repository.get_instance", "model.get_class"):
+            events = [r for r in logs.records if r.getMessage().startswith(f"stage={stage} ")]
+            self.assertEqual({r.urn for r in events}, {urn})
+            for key in ("identity", "product", "candidate", "release"):
+                pair = [r.getMessage() for r in events if f"model={key}" in r.getMessage()]
+                self.assertEqual(len(pair), 2, pair)
+                self.assertIn("event=starting", pair[0])
+                self.assertIn("outcome=ok event=completed", pair[1])

@@ -36,12 +36,16 @@ unreachable artifacts, builds a candidate and publishes the release. The
 controller converts application exceptions into HTTP errors and wraps results
 in the existing response envelope.
 
-The API and standalone warehouse resolve repositories at construction time.
-`RepositoryDependency` asks `RepositoryFactory` for the repository keyed by
-`Model`. The factory asks `ModelDependency` for the class from `ModelFactory`
-and passes it to the repository. Identity uses `AccountRepository`, record
-uses `RecordRepository`, and products, candidates and releases each have their
-own warehouse repository. The API shares its warehouse's product repository.
+Middleware binds a per-request dependency cache that follows FastAPI thread
+hops and warehouse workers. Standalone callers reuse local bindings.
+`RepositoryDependency` calls `RepositoryFactory` on first use. The factory
+reads the repository constructor's `Depends(ModelDependency(...))` declaration
+and obtains the model class from `ModelFactory`. The default factories run
+within the request trace. Authentication resolves the identity repository
+before the user is known. The API and warehouse share one product repository
+per request. SQLite initialization, warehouse ownership and admission controls
+stay outside the request cache.
+
 To substitute a class for one warehouse, pass
 `repository_factory=RepositoryFactory(ModelFactory({Model.PRODUCT: CustomProduct}))`
 to `Warehouse`. Add new domain classes to both registries and the model enum.

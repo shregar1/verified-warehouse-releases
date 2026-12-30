@@ -8,10 +8,11 @@ from time import time
 
 from abstractions.abstraction import ILayer
 from constants.model import Model
-from dependencies.repository import RepositoryDependency
+from dependencies.repository import RepositoryBinding
 from dtos.request.accounts import Credentials, NewUser, Username
 from exceptions import app
 from models.identity import Identity
+from repositories.accounts import AccountRepository
 from utilities.tracing import stage
 
 logger = logging.getLogger("accounts")
@@ -24,12 +25,19 @@ def digest(token):
 
 
 class Accounts(ILayer):
-    def __init__(self, path, blocked_users=frozenset(), stores=None, *, repository=None):
+    def __init__(self, path, blocked_users=frozenset(), stores=None, *, repository=None, repository_factory=None):
         self.stores = stores
         self.blocked_users = blocked_users
         self.path = path
-        self.repository = repository or RepositoryDependency(Model.IDENTITY).resolve(path=path)
+        self._repository = repository
+        if repository is None:
+            AccountRepository.prepare(path)
+            self._binding = RepositoryBinding(Model.IDENTITY, repository_factory, path=path, initialize=False)
         self.hash_slots = BoundedSemaphore(2)
+
+    @property
+    def repository(self):
+        return self._repository if self._repository is not None else self._binding.get()
 
     def connection(self):
         return self.repository.connection()

@@ -10,7 +10,7 @@ from time import monotonic
 
 from abstractions.abstraction import ILayer
 from constants.model import Model
-from dependencies.repository import RepositoryDependency
+from dependencies.repository import RepositoryBinding
 from exceptions import app
 from repositories.record import RecordRepository
 
@@ -39,8 +39,9 @@ class SecurityStores(ILayer):
     redis = mongo = None
 
     @ILayer.step(__name__, "security.configure")
-    def __init__(self, *, records: RecordRepository | None = None):
-        self.records = records or RepositoryDependency(Model.RECORD).resolve()
+    def __init__(self, *, records: RecordRepository | None = None, repository_factory=None):
+        self._records = records
+        self._binding = RepositoryBinding(Model.RECORD, repository_factory)
         self.audit_dsn = setting("AUDIT_DSN")
         redis_url = setting("REDIS_URL")
         mongo_url = setting("MONGO_URI")
@@ -53,6 +54,10 @@ class SecurityStores(ILayer):
 
             self.mongo = MongoClient(mongo_url, connect=False, timeoutMS=2000, tz_aware=True)
             self.blocks = self.mongo.get_default_database()["blacklist"]
+
+    @property
+    def records(self):
+        return self._records if self._records is not None else self._binding.get()
 
     def close(self):
         for client in (self.mongo, self.redis):

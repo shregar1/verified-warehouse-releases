@@ -16,9 +16,8 @@ import duckdb
 
 from abstractions.abstraction import ILayer
 from constants.model import Model
-from dependencies.repository import RepositoryDependency
+from dependencies.repository import RepositoryBinding
 from exceptions.warehouse import PublicationError, StaleRelease
-from factories.repository import RepositoryFactory
 from migrations.records import PRODUCT_FIELDS
 from migrations.warehouse import initialize
 from repositories.warehouse.reader import Reader
@@ -38,17 +37,32 @@ class Warehouse(ILayer):
         self.path = os.fspath(path)  # str() would turn a missing setting into a database named "None"
         if not self.path:  # DuckDB would keep everything in memory, and every release would be gone at exit
             raise ValueError("A database path is required")
-        self.repository_factory = repository_factory or RepositoryFactory()
-        self.product_repository = RepositoryDependency(Model.PRODUCT).resolve(self.repository_factory)
-        self.candidates = RepositoryDependency(Model.CANDIDATE).resolve(self.repository_factory)
-        self.releases = RepositoryDependency(Model.RELEASE).resolve(self.repository_factory)
-        self.products = self.product_repository.products
+        self.repository_factory = repository_factory
+        self.product_binding = RepositoryBinding(Model.PRODUCT, self.repository_factory)
+        self._candidates = RepositoryBinding(Model.CANDIDATE, self.repository_factory)
+        self._releases = RepositoryBinding(Model.RELEASE, self.repository_factory)
         self.publish_lock = Lock()
         self.scale = scale
         self.pins = WeakKeyDictionary()  # live reader -> the artifacts prune must keep
         # Held until close(): DuckDB's file lock keeps every other process out of the database.
         self.database = duckdb.connect(self.path, config={"threads": 2})
         self.source = self._initialize()
+
+    @property
+    def product_repository(self):
+        return self.product_binding.get()
+
+    @property
+    def products(self):
+        return self.product_repository.products
+
+    @property
+    def candidates(self):
+        return self._candidates.get()
+
+    @property
+    def releases(self):
+        return self._releases.get()
 
     def close(self):
         """Call once no other thread is using the warehouse, and never after an interrupt.

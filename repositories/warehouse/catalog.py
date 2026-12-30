@@ -3,12 +3,16 @@
 import json
 from types import MappingProxyType
 
+from fastapi import Depends
+
 from abstractions.abstraction import ILayer
+from constants.model import Model
+from dependencies.model import ModelDependency
 from models.release import Candidate, Release
 
 
 class CandidateRepository(ILayer):
-    def __init__(self, *, model: type[Candidate]):
+    def __init__(self, *, model: type[Candidate] = Depends(ModelDependency(Model.CANDIDATE))):
         self.model = model
 
     @ILayer.step(__name__, "warehouse.candidate")
@@ -38,7 +42,7 @@ class CandidateRepository(ILayer):
 
 
 class ReleaseRepository(ILayer):
-    def __init__(self, *, model: type[Release]):
+    def __init__(self, *, model: type[Release] = Depends(ModelDependency(Model.RELEASE))):
         self.model = model
 
     @ILayer.step(__name__, "warehouse.active")
