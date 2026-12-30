@@ -46,3 +46,12 @@ The service SHALL return a request ID and correlate access, API, build, verifica
 #### Scenario: Failed verification
 - **WHEN** verification fails
 - **THEN** the service logs the failing stage, retains the previous release and allows retry
+
+### Requirement: Layered application compatibility
+The coordinator SHALL use the Lattice Pi controller, service, repository and application boundaries while keeping the existing ten HTTP operations, scripts and on-disk formats.
+#### Scenario: Existing installation
+- **WHEN** the new entry point opens a valid existing warehouse and account database
+- **THEN** the active release, artifact identities and authorized accounts remain usable without a rebuild
+#### Scenario: Local validation
+- **WHEN** the operator runs make adversarial
+- **THEN** all migrated tests are discovered and all ten operations are exercised

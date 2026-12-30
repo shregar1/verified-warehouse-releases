@@ -8,10 +8,10 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
-from access import MAX_BODY
-from accounts import SESSION_SECONDS
-from server import create_app
-from warehouse import ContractError, PublicationError
+from application import create_app
+from exceptions.warehouse import ContractError, PublicationError
+from middlewares.access import MAX_BODY
+from services.accounts import SESSION_SECONDS
 
 
 def bearer(token):
@@ -68,7 +68,7 @@ class AccessTests(unittest.TestCase):
         self.assertEqual(reopened.post("/auth/logout", headers=auth).status_code, 200)
         self.assertEqual(self.client.get("/auth/me", headers=auth).status_code, 401)
         other = bearer(self.login(reopened))
-        with patch("accounts.time", return_value=2**34 + SESSION_SECONDS):
+        with patch("services.accounts.time", return_value=2**34 + SESSION_SECONDS):
             self.assertEqual(reopened.get("/auth/me", headers=other).status_code, 401)
         self.assertEqual(reopened.delete("/auth/users/test.user", headers=self.admin).status_code, 200)
         self.assertEqual(self.client.get("/auth/me", headers=other).status_code, 401)

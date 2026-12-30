@@ -1,11 +1,11 @@
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 import gc
 import json
 import subprocess
 import sys
 import unittest
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,11 +16,13 @@ from weakref import WeakKeyDictionary
 
 import duckdb
 
+from constants.warehouse.product import PRODUCTS
 from demo import REPORT, SALES, SHARED
-from products import PRODUCTS
-from warehouse import ContractError, PublicationError, StaleRelease, Warehouse, transaction
+from exceptions.warehouse import ContractError, PublicationError, StaleRelease
+from orchestrator.warehouse import Warehouse
+from utilities.database.duckdb import transaction
 
-HERE = Path(__file__).parent  # child processes import the project from here, wherever the suite was started
+HERE = Path(__file__).resolve().parents[1]  # child processes import the project from here, wherever the suite was started
 
 
 class WarehouseTests(unittest.TestCase):
@@ -112,7 +114,7 @@ class WarehouseTests(unittest.TestCase):
 import os
 import sys
 from demo import SALES
-from warehouse import Warehouse
+from orchestrator.warehouse import Warehouse
 
 Warehouse._verify = lambda *_: os._exit(42)  # dies inside a build transaction, before its commit
 warehouse = Warehouse(sys.argv[1], 0.01)
@@ -171,7 +173,7 @@ warehouse.build(warehouse.active(), (SALES,))
                 yield
                 raise InterruptedError("Stopped after updating the pointer")
 
-        with patch("warehouse.transaction", fail_before_commit), self.assertLogs("warehouse", "INFO") as logs:
+        with patch("orchestrator.warehouse.transaction", fail_before_commit), self.assertLogs("warehouse", "INFO") as logs:
             for write in (lambda: warehouse.publish(candidate), warehouse.prune):  # prune would drop the candidate
                 with self.assertRaises(InterruptedError):
                     write()
@@ -291,7 +293,7 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import duckdb
-import warehouse
+from orchestrator import warehouse
 from demo import SALES
 
 db = warehouse.Warehouse(sys.argv[1], .01)
@@ -306,7 +308,7 @@ def crash(connection):
             os._exit(42)
     os._exit(42)
 
-with patch("warehouse.transaction", crash):
+with patch("orchestrator.warehouse.transaction", crash):
     db.publish(candidate)
 """
         for timing, expected_releases in (("before", 1), ("after", 2)):
@@ -463,11 +465,11 @@ with patch("warehouse.transaction", crash):
 
     def test_prune_frees_the_reader_of_a_failed_request(self):
         def failed_request():
-            reader = self.warehouse.reader()
+            reader = self.warehouse.reader()  # noqa: F841 - pin through the traceback
             try:
                 raise RuntimeError("the read failed")
             except RuntimeError as error:
-                stored = error  # as a web framework does: the error holds this frame, and the frame holds the reader
+                stored = error  # noqa: F841 - as a web framework does: the error holds this frame, and the frame holds the reader
             gc.collect()  # a collection while the request runs, as in a busy server, makes the cycle old garbage
 
         gc.disable()  # leaves that cycle for prune to collect
@@ -511,7 +513,7 @@ with patch("warehouse.transaction", crash):
         with (
             patch.object(warehouse, "active", observed_active),
             patch.object(warehouse, "_artifact_catalog", observed_catalog),
-            patch("warehouse.transaction", observed_transaction),
+            patch("orchestrator.warehouse.transaction", observed_transaction),
         ):
             warehouse.reader()  # reads the active release, then pins it
             warehouse.publish(candidate)  # checks the tables and their evidence, then commits
@@ -547,7 +549,8 @@ with patch("warehouse.transaction", crash):
     def test_failed_commit_ends_the_process_and_keeps_the_release(self):
         child = """
 import sys
-from warehouse import Warehouse, transaction
+from orchestrator.warehouse import Warehouse
+from utilities.database.duckdb import transaction
 
 warehouse = Warehouse(sys.argv[1], 0.01)
 with warehouse.connection() as first, warehouse.connection() as second:
@@ -569,7 +572,7 @@ with warehouse.connection() as first, warehouse.connection() as second:
     def test_start_and_build_write_through_transaction(self):
         for write in (lambda: Warehouse(self.path.with_name("other.duckdb"), 0.01),
                       lambda: self.warehouse.build(self.base, (SALES,))):
-            with patch("warehouse.transaction", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            with patch("orchestrator.warehouse.transaction", side_effect=InterruptedError), self.assertRaises(InterruptedError):
                 write()
 
     def test_interrupted_begin_is_followed_by_rollback(self):
@@ -605,7 +608,7 @@ with warehouse.connection() as first, warehouse.connection() as second:
 
             with (
                 self.subTest(statement=statement, error=error),
-                patch("warehouse.os._exit", side_effect=SystemExit) as leave,
+                patch("utilities.database.duckdb.os._exit", side_effect=SystemExit) as leave,
                 self.assertRaises(SystemExit),
                 transaction(Mock(execute=execute)),
             ):
@@ -651,7 +654,7 @@ with warehouse.connection() as first, warehouse.connection() as second:
                            "custom_extension_repository": "http://127.0.0.1:9"}
             return connect(path, config=config | unavailable)
 
-        with patch("warehouse.duckdb.connect", offline):
+        with patch("orchestrator.warehouse.duckdb.connect", offline):
             reopened = self.reopen()
             with self.assertRaises(duckdb.IOException):
                 reopened.database.install_extension("tpch")

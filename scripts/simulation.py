@@ -12,9 +12,9 @@ from tempfile import TemporaryDirectory
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
+from application import create_app
 from demo import REPORT, SALES, SHARED
-from server import create_app
-from warehouse import Warehouse
+from orchestrator.warehouse import Warehouse
 
 SHIP = "daily_shipmode_performance"
 # Independent of the coordinator's graph traversal so a missing rebuild is observable.

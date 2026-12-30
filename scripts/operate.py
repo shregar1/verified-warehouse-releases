@@ -20,7 +20,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 import duckdb
 
-from access import service_tokens
+from configurations.auth import service_tokens
 
 DB = "warehouse.duckdb"
 AUTH = DB + ".auth.sqlite3"
@@ -151,7 +151,7 @@ def supervise(root):
         if stopping.is_set():
             return
         child = subprocess.Popen(
-            [sys.executable, "server.py", "--db", str(db), "--host", "127.0.0.1", "--port", "8000"],
+            [sys.executable, "main.py", "--db", str(db), "--host", "127.0.0.1", "--port", "8000"],
             env={**os.environ, "WAREHOUSE_TOKEN": reader, "WAREHOUSE_OPERATOR_TOKEN": operator},
         )
         try:

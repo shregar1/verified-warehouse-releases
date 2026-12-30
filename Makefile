@@ -14,3 +14,17 @@ swagger-assets:
 
 swagger:
 	$(PYTHON) -m scripts.swagger
+
+.PHONY: install run test simulate check
+install:
+	uv sync --locked
+
+run:
+	$(PYTHON) main.py
+
+test:
+	$(PYTHON) -m unittest -v
+
+simulate: simulation
+
+check: test simulation

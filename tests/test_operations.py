@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import duckdb
 
-from accounts import Accounts
+from orchestrator.warehouse import Warehouse
 from scripts.operate import AUTH, DB, backup, verify
-from warehouse import Warehouse
+from services.accounts import Accounts
 
 
 class OperationTests(unittest.TestCase):

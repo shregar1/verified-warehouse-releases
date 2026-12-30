@@ -1,0 +1,28 @@
+import logging
+
+from utilities.tracing import RequestFilter
+
+
+def configure_logging():
+    # Uvicorn would otherwise log a second traceback containing arbitrary exception text.
+    def redact_exception(record):
+        if record.exc_info:
+            record.exc_info = None
+            record.exc_text = None
+        return True
+
+    logging.getLogger("uvicorn.error").addFilter(redact_exception)
+    handler = logging.StreamHandler()
+    handler.addFilter(RequestFilter())
+    logging.basicConfig(
+        level=logging.INFO,
+        handlers=[handler],
+        format="%(asctime)s %(levelname)s %(name)s request_id=%(request_id)s %(message)s",
+    )
+
+
+def bootstrap(warehouse):
+    if warehouse.active().id is None:
+        warehouse.prune()  # or a first build that dies on every start fills the disk
+        logging.info("No release yet: building and publishing all products.")
+        warehouse.publish(warehouse.build(warehouse.active(), ()))

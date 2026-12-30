@@ -1,0 +1,64 @@
+"""DuckDB statements. The orchestrator owns the transaction and publication lock."""
+
+import json
+from types import MappingProxyType
+
+from models.release import Release
+
+
+def active(connection):
+    release_id, manifest = connection.execute("""
+        SELECT a.id, r.artifacts FROM active_release a
+        LEFT JOIN release r ON a.id = r.id WHERE a.slot = 1
+    """).fetchone()
+    return Release(release_id, MappingProxyType(json.loads(manifest) if manifest else {}))
+
+
+def record(connection, artifact, name, source, contract, inputs, checks):
+    connection.execute(
+        "INSERT INTO verified_artifact VALUES (?, ?, ?, ?, ?, ?)",
+        [artifact, name, source, contract, json.dumps(inputs), json.dumps(checks)],
+    )
+
+
+def current_id(connection):
+    return connection.execute("SELECT id FROM active_release WHERE slot = 1").fetchone()[0]
+
+
+def publish(connection, release_id, manifest):
+    connection.execute("INSERT INTO release VALUES (?, ?)", [release_id, json.dumps(manifest)])
+    connection.execute("UPDATE active_release SET id = ? WHERE slot = 1", [release_id])
+
+
+def artifact_catalog(connection, manifest):
+    rows = connection.execute(
+        """
+        SELECT a.id, a.product, a.source, a.contract, a.inputs, a.checks
+        FROM verified_artifact a
+        JOIN duckdb_tables() t ON a.id = t.table_name
+        WHERE t.database_name = current_database() AND t.schema_name = 'main'
+          AND a.id IN (SELECT unnest(?::VARCHAR[]))
+    """,
+        [list(manifest.values())],
+    ).fetchall()
+    return {row[0]: row[1:] for row in rows}
+
+
+def artifact_tables(connection):
+    return [
+        table
+        for (table,) in connection.execute("""
+        SELECT table_name FROM duckdb_tables()
+        WHERE database_name = current_database() AND schema_name = 'main'
+          AND regexp_full_match(table_name, 'artifact_[0-9a-f]{32}')
+    """).fetchall()
+    ]
+
+
+def retire(connection, unreachable, active):
+    for table in unreachable:
+        connection.execute(f"DROP TABLE {table}")
+    connection.execute(
+        "DELETE FROM verified_artifact WHERE id IN (SELECT unnest(?::VARCHAR[]))", [unreachable]
+    )
+    connection.execute("DELETE FROM release WHERE id IS DISTINCT FROM ?", [active.id])

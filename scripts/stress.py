@@ -10,9 +10,10 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from application import create_app
 from demo import REPORT, SHARED
-from server import create_app
-from warehouse import ContractError, Warehouse
+from exceptions.warehouse import ContractError
+from orchestrator.warehouse import Warehouse
 
 
 def operator_client(warehouse):

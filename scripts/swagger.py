@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from access import MAX_BODY
+from middlewares.access import MAX_BODY
 
 ROOT = Path.home() / "Library/Application Support/Alpha"
 ASSETS = ROOT / "swagger/node_modules/swagger-ui-dist"

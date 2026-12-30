@@ -14,13 +14,14 @@ from urllib.request import Request, urlopen
 
 from fastapi.testclient import TestClient
 
-import server
+import main as server
+from application import create_app
+from constants.warehouse.product import PRODUCTS
 from demo import REPORT, SHARED
-from products import PRODUCTS
-from server import create_app
-from warehouse import ContractError, StaleRelease, Warehouse
+from exceptions.warehouse import ContractError, StaleRelease
+from orchestrator.warehouse import Warehouse
 
-HERE = Path(__file__).parent
+HERE = Path(__file__).resolve().parents[1]
 
 
 class ServerTests(unittest.TestCase):
@@ -197,7 +198,7 @@ class ServerTests(unittest.TestCase):
             patch.object(sys, "argv", ["server.py", "--db", f"{folder}/x", "--host", "localhost", "--port", "8001"]),
             patch.dict(os.environ, {"WAREHOUSE_TOKEN": token, "WAREHOUSE_OPERATOR_TOKEN": ""}),
             patch.object(server, "Warehouse", return_value=self.warehouse),
-            patch.object(server.logging, "basicConfig"),
+            patch("main.configure_logging"),
             patch.object(server.uvicorn, "run", side_effect=serve) as served,
         ):
             server.main()

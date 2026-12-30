@@ -8,3 +8,20 @@ __pycache__/
 
 # Local authentication sidecars and journals
 *.auth.sqlite3*
+
+# Finder metadata
+.DS_Store
+
+# Local runtime configuration, backups and build outputs
+.env.*
+!.env.example
+*.env
+backups/
+*.dump
+.local/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+*.log

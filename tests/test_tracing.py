@@ -7,11 +7,11 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from application import create_app
+from constants.warehouse.product import PRODUCTS
 from demo import REPORT
-from server import create_app
-from tracing import RequestFilter, request_id
-from warehouse import Warehouse
-from products import PRODUCTS
+from orchestrator.warehouse import Warehouse
+from utilities.tracing import RequestFilter, request_id
 
 
 class TraceTests(unittest.TestCase):

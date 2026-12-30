@@ -60,14 +60,20 @@ lsof "$root/data/warehouse.duckdb"
 ```
 
 With the worker stopped and the existing data and credentials preserved,
-install the reviewed code in the private directory.
+install the reviewed commit from the repository root. The archive contains
+the entire server package tree. The supervisor now launches `main.py`.
+The existing DuckDB, SQLite and credential files stay outside `app/`.
 
 ```sh
 umask 077
-mkdir -p "$root/app/scripts"
-cp accounts.py access.py tracing.py server.py warehouse.py products.py pyproject.toml uv.lock "$root/app/"
-cp scripts/__init__.py scripts/operate.py "$root/app/scripts/"
+mkdir -p "$root/app"
+git archive HEAD -- main.py application.py startup.py server.py accounts.py access.py \
+  warehouse.py products.py tracing.py pyproject.toml uv.lock abstractions configurations \
+  constants controllers dependencies dtos exceptions factories middlewares migrations \
+  models orchestrator repositories services utilities scripts/__init__.py scripts/operate.py \
+  | tar -xf - -C "$root/app"
 (cd "$root/app" && uv sync --locked --no-dev --python 3.14)
+(cd "$root/app" && .venv/bin/python main.py --help)
 launchctl bootstrap "gui/$(id -u)" "$agent"
 ```
 

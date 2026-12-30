@@ -5,8 +5,8 @@ import logging
 import sys
 from pathlib import Path
 
-from warehouse import StaleRelease, Warehouse
-
+from exceptions.warehouse import StaleRelease
+from orchestrator.warehouse import Warehouse
 
 SHARED = "line_financials"
 SALES = "daily_region_sales"
