@@ -8,13 +8,17 @@ from starlette.exceptions import HTTPException
 from abstractions.abstraction import ILayer, request_id
 from configurations.auth import service_tokens
 from configurations.security import SecurityPolicy
+from constants.model import Model
 from controllers.api.v1 import CONTROLLERS
 from controllers.responses import failure
 from decorators.access import Role, RoutePolicy
+from dependencies.repository import RepositoryDependency
 from exceptions.app import ApplicationError
+from factories.repository import RepositoryFactory
 from factories.services import Services
 from middlewares.access import Access
 from middlewares.security import security_headers
+from orchestrator.warehouse import Warehouse
 from repositories.security import SecurityStores
 from services.credentials import CredentialsPolicy
 
@@ -26,8 +30,18 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic, p
     routes = RoutePolicy(CONTROLLERS)
 
     credentials = CredentialsPolicy()
-    stores = SecurityStores()
-    services = Services.build(warehouse, clock, policy.blocked_users, stores)
+    if isinstance(warehouse, Warehouse):
+        factory = warehouse.repository_factory
+        products = warehouse.product_repository
+    else:
+        factory = RepositoryFactory()
+        products = RepositoryDependency(Model.PRODUCT).resolve(factory)
+    stores = SecurityStores(records=RepositoryDependency(Model.RECORD).resolve(factory))
+    try:
+        services = Services.build(warehouse, clock, policy.blocked_users, stores, factory, products)
+    except BaseException:
+        stores.close()
+        raise
 
     @asynccontextmanager
     async def lifespan(app):

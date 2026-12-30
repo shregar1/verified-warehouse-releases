@@ -5,11 +5,15 @@ import sqlite3
 from contextlib import closing, contextmanager
 
 from abstractions.abstraction import ILayer
+from constants.model import Model
+from dependencies.model import ModelDependency
 from migrations.accounts import migrate
+from models.identity import Identity
 
 
 class AccountRepository(ILayer):
-    def __init__(self, path):
+    def __init__(self, path, *, model: type[Identity] | None = None):
+        self.model = model or ModelDependency(Model.IDENTITY).resolve()
         self.path = path
         # SQLite otherwise uses the process umask, which may allow other users to read.
         fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
@@ -19,6 +23,18 @@ class AccountRepository(ILayer):
             os.close(fd)
         with self.connection() as db:
             migrate(db)
+
+    @ILayer.step(__name__, "repository.accounts.principal")
+    def principal(self, username, role, *args, **kwargs):
+        return self.model(username, role, *args, **kwargs)
+
+    @ILayer.step(__name__, "repository.accounts.session")
+    def session(self, key, now):
+        row = self.identity(key, now)
+        if row is None:
+            return None
+        username, role, user_id, user_urn, user_type_id = row
+        return self.principal(username, role, key, user_id=user_id, user_urn=user_urn, user_type_id=user_type_id)
 
     @contextmanager
     def connection(self):

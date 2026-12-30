@@ -1,58 +1,49 @@
-from fastapi import Depends
-
 from abstractions.controller import ControllerLayer
 from decorators.access import Role, access
-from dependencies.services import releases
 from dtos.request.refresh import Refresh
-from services.releases import ReleaseService
-
-
-class WarehouseController(ControllerLayer):
-    def __init__(self, service: ReleaseService = Depends(releases)):
-        self.service = service
 
 
 @access(Role.PUBLIC)
-class HealthController(WarehouseController):
+class HealthController(ControllerLayer):
     path = "/health"
     name = "health"
 
     def handle(self):
-        return self.service.health()
+        return self.orchestrator.execute()
 
 
 @access(Role.READER)
-class ReleaseFetchController(WarehouseController):
+class ReleaseFetchController(ControllerLayer):
     path = "/release"
     name = "release"
 
     def handle(self):
-        return self.service.release()
+        return self.orchestrator.execute()
 
 
 @access(Role.READER)
-class ProductsController(WarehouseController):
+class ProductsController(ControllerLayer):
     path = "/products"
     name = "products"
 
     def handle(self):
-        return self.service.products()
+        return self.orchestrator.execute()
 
 
 @access(Role.READER)
-class ProductController(WarehouseController):
+class ProductController(ControllerLayer):
     path = "/products/{name}"
     name = "product"
 
     def handle(self, name: str):
-        return self.service.product(name)
+        return self.orchestrator.execute(name)
 
 
 @access(Role.OPERATOR)
-class RefreshController(WarehouseController):
+class RefreshController(ControllerLayer):
     path = "/refresh"
     name = "refresh"
     methods = ("POST",)
 
     def handle(self, body: Refresh):
-        return self.service.refresh(body)
+        return self.orchestrator.execute(body)

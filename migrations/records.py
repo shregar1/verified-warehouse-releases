@@ -3,9 +3,10 @@
 import re
 
 from abstractions.abstraction import ILayer
-from models.record import Record
+from constants.model import Model
+from dependencies.repository import RepositoryDependency
 
-FIELDS = Record.model_fields
+FIELDS = RepositoryDependency(Model.RECORD).resolve().fields
 BUSINESS = "* EXCLUDE (" + ", ".join(FIELDS) + ")"
 CATALOG = {
     "source_snapshot": ("id, scale", "id VARCHAR PRIMARY KEY, scale DOUBLE"),

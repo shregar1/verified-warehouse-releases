@@ -4,69 +4,82 @@ import json
 from types import MappingProxyType
 
 from abstractions.abstraction import ILayer
-from models.release import Release
+from models.release import Candidate, Release
 
 
-@ILayer.step(__name__, "warehouse.active")
-def active(connection):
-    release_id, manifest = connection.execute("""
-        SELECT a.id, r.artifacts FROM active_release a
-        LEFT JOIN release r ON a.id = r.id WHERE a.slot = 1
-    """).fetchone()
-    return Release(release_id, MappingProxyType(json.loads(manifest) if manifest else {}))
+class CandidateRepository(ILayer):
+    def __init__(self, *, model: type[Candidate]):
+        self.model = model
+
+    @ILayer.step(__name__, "warehouse.candidate")
+    def stage(self, base_id, manifest):
+        return self.model(base_id, MappingProxyType(dict(manifest)))
+
+    @ILayer.step(__name__, "warehouse.record")
+    def record(self, connection, artifact, name, source, contract, inputs, checks):
+        connection.execute(
+            "INSERT INTO verified_artifact (id,product,source,contract,inputs,checks) VALUES (?, ?, ?, ?, ?, ?)",
+            [artifact, name, source, contract, json.dumps(inputs), json.dumps(checks)],
+        )
+
+    @ILayer.step(__name__, "warehouse.artifact_catalog")
+    def artifact_catalog(self, connection, manifest):
+        rows = connection.execute(
+            """
+            SELECT a.id, a.product, a.source, a.contract, a.inputs, a.checks
+            FROM verified_artifact a
+            JOIN duckdb_tables() t ON a.id = t.table_name
+            WHERE t.database_name = current_database() AND t.schema_name = 'main'
+              AND a.id IN (SELECT unnest(?::VARCHAR[]))
+        """,
+            [list(manifest.values())],
+        ).fetchall()
+        return {row[0]: row[1:] for row in rows}
 
 
-@ILayer.step(__name__, "warehouse.record")
-def record(connection, artifact, name, source, contract, inputs, checks):
-    connection.execute(
-        "INSERT INTO verified_artifact (id,product,source,contract,inputs,checks) VALUES (?, ?, ?, ?, ?, ?)",
-        [artifact, name, source, contract, json.dumps(inputs), json.dumps(checks)],
-    )
+class ReleaseRepository(ILayer):
+    def __init__(self, *, model: type[Release]):
+        self.model = model
 
+    @ILayer.step(__name__, "warehouse.active")
+    def active(self, connection):
+        release_id, manifest = connection.execute("""
+            SELECT a.id, r.artifacts FROM active_release a
+            LEFT JOIN release r ON a.id = r.id WHERE a.slot = 1
+        """).fetchone()
+        return self.model(release_id, MappingProxyType(json.loads(manifest) if manifest else {}))
 
-@ILayer.step(__name__, "warehouse.current_id")
-def current_id(connection):
-    return connection.execute("SELECT id FROM active_release WHERE slot = 1").fetchone()[0]
+    @ILayer.step(__name__, "warehouse.current_id")
+    def current_id(self, connection):
+        return connection.execute("SELECT id FROM active_release WHERE slot = 1").fetchone()[0]
 
+    @ILayer.step(__name__, "warehouse.publish")
+    def publish(self, connection, release_id, manifest):
+        connection.execute(
+            "INSERT INTO release (id,artifacts) VALUES (?, ?)", [release_id, json.dumps(manifest)]
+        )
+        connection.execute(
+            "UPDATE active_release SET id = ?, updated_at = timezone('UTC',now()) WHERE slot = 1",
+            [release_id],
+        )
+        return self.model(release_id, MappingProxyType(dict(manifest)))
 
-@ILayer.step(__name__, "warehouse.publish")
-def publish(connection, release_id, manifest):
-    connection.execute("INSERT INTO release (id,artifacts) VALUES (?, ?)", [release_id, json.dumps(manifest)])
-    connection.execute("UPDATE active_release SET id = ?, updated_at = timezone('UTC',now()) WHERE slot = 1", [release_id])
+    @ILayer.step(__name__, "warehouse.artifact_tables")
+    def artifact_tables(self, connection):
+        return [
+            table
+            for (table,) in connection.execute("""
+            SELECT table_name FROM duckdb_tables()
+            WHERE database_name = current_database() AND schema_name = 'main'
+              AND regexp_full_match(table_name, 'artifact_[0-9a-f]{32}')
+        """).fetchall()
+        ]
 
-
-@ILayer.step(__name__, "warehouse.artifact_catalog")
-def artifact_catalog(connection, manifest):
-    rows = connection.execute(
-        """
-        SELECT a.id, a.product, a.source, a.contract, a.inputs, a.checks
-        FROM verified_artifact a
-        JOIN duckdb_tables() t ON a.id = t.table_name
-        WHERE t.database_name = current_database() AND t.schema_name = 'main'
-          AND a.id IN (SELECT unnest(?::VARCHAR[]))
-    """,
-        [list(manifest.values())],
-    ).fetchall()
-    return {row[0]: row[1:] for row in rows}
-
-
-@ILayer.step(__name__, "warehouse.artifact_tables")
-def artifact_tables(connection):
-    return [
-        table
-        for (table,) in connection.execute("""
-        SELECT table_name FROM duckdb_tables()
-        WHERE database_name = current_database() AND schema_name = 'main'
-          AND regexp_full_match(table_name, 'artifact_[0-9a-f]{32}')
-    """).fetchall()
-    ]
-
-
-@ILayer.step(__name__, "warehouse.retire")
-def retire(connection, unreachable, active):
-    for table in unreachable:
-        connection.execute(f"DROP TABLE {table}")
-    connection.execute(
-        "DELETE FROM verified_artifact WHERE id IN (SELECT unnest(?::VARCHAR[]))", [unreachable]
-    )
-    connection.execute("DELETE FROM release WHERE id IS DISTINCT FROM ?", [active.id])
+    @ILayer.step(__name__, "warehouse.retire")
+    def retire(self, connection, unreachable, active):
+        for table in unreachable:
+            connection.execute(f"DROP TABLE {table}")
+        connection.execute(
+            "DELETE FROM verified_artifact WHERE id IN (SELECT unnest(?::VARCHAR[]))", [unreachable]
+        )
+        connection.execute("DELETE FROM release WHERE id IS DISTINCT FROM ?", [active.id])

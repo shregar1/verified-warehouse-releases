@@ -3,12 +3,15 @@
 import os
 from datetime import UTC
 
-from models.record import Record
+from constants.model import Model
+from dependencies.repository import RepositoryDependency
+
+records = RepositoryDependency(Model.RECORD).resolve()
 
 VALIDATOR = {
     "$jsonSchema": {
         "bsonType": "object",
-        "required": list(Record.model_fields),
+        "required": list(records.fields),
         "properties": {
             "urn": {"bsonType": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"},
             "created_at": {"bsonType": "date"},
@@ -27,12 +30,12 @@ def migrate(database):
     current = collection.options().get("validator")
     if current and current != VALIDATOR:
         raise ValueError("Existing blocklist validator requires manual reconciliation")
-    for doc in collection.find({}, {name: 1 for name in Record.model_fields}):
+    for doc in collection.find({}, {name: 1 for name in records.fields}):
         fields = {k: v for k, v in doc.items() if k != "_id"}
         for key in ("created_at", "updated_at"):
             if key in fields and fields[key].tzinfo is None:
                 fields[key] = fields[key].replace(tzinfo=UTC)
-        record = Record(**fields).document()
+        record = records.new_record(**fields).document()
         additions = {k: v for k, v in record.items() if k not in fields}
         if additions:
             guard = {k: {"$exists": False} for k in additions}

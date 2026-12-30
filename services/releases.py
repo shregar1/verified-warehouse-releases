@@ -1,9 +1,11 @@
 import logging
+from contextlib import contextmanager
 from decimal import Decimal
 from threading import Lock
 
 from abstractions.abstraction import ILayer
-from constants.warehouse.product import PRODUCTS
+from constants.model import Model
+from dependencies.repository import RepositoryDependency
 from dtos.request.refresh import Refresh
 from exceptions import app
 from exceptions.warehouse import ContractError, PublicationError, StaleRelease
@@ -13,20 +15,16 @@ from utilities.tracing import stage
 logger = logging.getLogger("server")
 
 
-def _release(release):
-    return {"id": release.id, "artifacts": dict(release.artifacts)}
-
-
 def _rows(rows):
     # Decimals travel as strings so money keeps its exact value.
     return [[str(value) if isinstance(value, Decimal) else value for value in row] for row in rows]
 
 
-
 class ReleaseService(ILayer):
     """One admission lock and build budget for every request to this app."""
 
-    def __init__(self, warehouse, clock):
+    def __init__(self, warehouse, clock, *, product_repository=None):
+        self.product_repository = product_repository or RepositoryDependency(Model.PRODUCT).resolve()
         self.warehouse = warehouse
         self.refreshing = Lock()
         self.builds = Budget(10, clock)
@@ -42,55 +40,59 @@ class ReleaseService(ILayer):
     @ILayer.step(__name__, "releases.health")
     def health(self):
         self.warehouse.active()
-        return {"status": "ok"}
 
     @ILayer.step(__name__, "releases.release")
     def release(self):
-        return _release(self.reader().release)
+        return self.reader().release
 
     @ILayer.step(__name__, "releases.products")
     def products(self):
-        return {
-            name: {"owner": product.owner, "dependencies": product.dependencies, "grain": product.grain}
-            for name, product in PRODUCTS.items()
-        }
+        return self.product_repository.products
 
     @stage(logger, "product")
-    def product(self, name: str):
-        if name not in PRODUCTS:
+    def product_reader(self, name: str):
+        if name not in self.product_repository.products:
             raise app.UnknownProduct()
         # One reader serves the whole response, so count and sample share a release.
         pinned = self.reader()
         if name not in pinned.release.artifacts:  # declared after this release was published
             raise app.ProductUnavailable()
-        return {
-            "product": name,
-            "release": pinned.release.id,
-            "artifact": pinned.release.artifacts[name],
-            "rows": pinned.count(name),
-            "sample": _rows(pinned.sample(name)),
-        }
+        return pinned
 
-    @stage(logger, "refresh")
-    def refresh(self, body: Refresh):
-        unknown = sorted(set(body.products) - PRODUCTS.keys())
-        if unknown:
-            raise app.InvalidProducts()
-        # A second build would only lose the publication race, after doing all the work.
-        if not self.refreshing.acquire(blocking=False):
-            raise app.RefreshBusy()
-        try:
-            self.builds.take()
-            logger.info("refresh requested=%s", sorted(set(body.products)))
-            # Before the build, so versions that earlier refreshes superseded or abandoned go first.
-            self.warehouse.prune()
-            candidate = self.warehouse.build(self.warehouse.active(), body.products)
-            return _release(self.warehouse.publish(candidate))
-        except StaleRelease as error:
-            logger.warning("Stale refresh")
-            raise app.ReleaseChanged() from error
-        except (ContractError, PublicationError) as error:
-            logger.error("Refresh failed error=%s", type(error).__name__)
-            raise app.RefreshFailed() from error
-        finally:
-            self.refreshing.release()
+    @stage(logger, "releases.sample")
+    def sample(self, reader, name):
+        return _rows(reader.sample(name))
+
+    @stage(logger, "releases.prune")
+    def prune(self):
+        self.warehouse.prune()
+
+    @stage(logger, "releases.build")
+    def build(self, products):
+        return self.warehouse.build(self.warehouse.active(), products)
+
+    @stage(logger, "releases.publish")
+    def publish(self, candidate):
+        return self.warehouse.publish(candidate)
+
+    @contextmanager
+    def admit(self, body: Refresh):
+        with self.step(logger.name, "refresh"):
+            unknown = sorted(set(body.products) - self.product_repository.products.keys())
+            if unknown:
+                raise app.InvalidProducts()
+            # A second build would only lose the publication race, after doing all the work.
+            if not self.refreshing.acquire(blocking=False):
+                raise app.RefreshBusy()
+            try:
+                self.builds.take()
+                logger.info("refresh requested=%s", sorted(set(body.products)))
+                yield
+            except StaleRelease as error:
+                logger.warning("Stale refresh")
+                raise app.ReleaseChanged() from error
+            except (ContractError, PublicationError) as error:
+                logger.error("Refresh failed error=%s", type(error).__name__)
+                raise app.RefreshFailed() from error
+            finally:
+                self.refreshing.release()

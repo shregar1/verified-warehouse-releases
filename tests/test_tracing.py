@@ -45,13 +45,15 @@ class TraceTests(unittest.TestCase):
                                          if r.request_id == response.headers["x-request-id"])
                     self.assertIn("stage=verify outcome=ContractError", lines(error))
                     self.assertNotIn("PUBLISHED", lines(error))
-                    self.assertIn("stage=accounts.login", lines(bad))
+                    self.assertIn("stage=orchestrator.login event=starting parent=controller.login", lines(bad))
+                    self.assertIn("stage=accounts.login event=starting parent=orchestrator.login", lines(bad))
                     self.assertIn("status=500", lines(failure))
                     self.assertEqual(lines(ok).count("REUSED "), 3)
                     self.assertIn("VERIFIED ", lines(ok))
                     self.assertIn("PUBLISHED ", lines(ok))
                     self.assertIn("stage=authorize", lines(ok))
-                    for step in ("controller.refresh", "refresh", "build_product", "verify", "warehouse.record"):
+                    for step in ("controller.refresh", "orchestrator.refresh", "refresh", "releases.build",
+                                 "build_product", "verify", "warehouse.record"):
                         self.assertIn(f"stage={step} event=starting", lines(ok))
                         self.assertIn(f"stage={step} outcome=ok event=completed", lines(ok))
                     self.assertIn("stage=verify outcome=ContractError event=completed", lines(error))

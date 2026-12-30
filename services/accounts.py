@@ -7,10 +7,11 @@ from threading import BoundedSemaphore
 from time import time
 
 from abstractions.abstraction import ILayer
+from constants.model import Model
+from dependencies.repository import RepositoryDependency
 from dtos.request.accounts import Credentials, NewUser, Username
 from exceptions import app
 from models.identity import Identity
-from repositories.accounts import AccountRepository
 from utilities.tracing import stage
 
 logger = logging.getLogger("accounts")
@@ -23,11 +24,11 @@ def digest(token):
 
 
 class Accounts(ILayer):
-    def __init__(self, path, blocked_users=frozenset(), stores=None):
+    def __init__(self, path, blocked_users=frozenset(), stores=None, *, repository=None):
         self.stores = stores
         self.blocked_users = blocked_users
         self.path = path
-        self.repository = AccountRepository(path)
+        self.repository = repository or RepositoryDependency(Model.IDENTITY).resolve(path=path)
         self.hash_slots = BoundedSemaphore(2)
 
     def connection(self):
@@ -46,13 +47,11 @@ class Accounts(ILayer):
 
     @stage(logger, "accounts.identify")
     def identify(self, token):
-        key = digest(token)
+        return self.repository.session(digest(token), time())
 
-        row = self.repository.identity(key, time())
-        if not row:
-            return None
-        username, role, user_id, user_urn, user_type_id = row
-        return Identity(username, role, key, user_id=user_id, user_urn=user_urn, user_type_id=user_type_id)
+    @stage(logger, "accounts.profile")
+    def profile(self, identity: Identity):
+        return {"username": identity.username, "role": identity.role}
 
     @stage(logger, "accounts.create")
     def create(self, user: NewUser):

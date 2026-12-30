@@ -10,8 +10,8 @@ logger = logging.getLogger("warehouse")
 
 
 @stage(logger, "verify")
-def verify(connection, name, artifact):
-    product = PRODUCTS[name]
+def verify(connection, name, artifact, products=PRODUCTS):
+    product = products[name]
     connection.execute(f"CREATE TEMP TABLE raw_reference AS {product.reference}")
 
     def schema(table):
@@ -38,8 +38,8 @@ def verify(connection, name, artifact):
     return {"rows": rows, "schema": True, "grain": True, "reconciled": True}
 
 
-def has_current_evidence(source, name, row):
-    if row is None or row[:3] != (name, source, PRODUCTS[name].contract):
+def has_current_evidence(source, name, row, products=PRODUCTS):
+    if row is None or row[:3] != (name, source, products[name].contract):
         return False
     checks = json.loads(row[4]) if row[4] is not None else None
     return isinstance(checks, dict) and all(

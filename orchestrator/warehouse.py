@@ -9,19 +9,18 @@ from contextvars import copy_context
 from math import isfinite
 from threading import Lock
 from time import monotonic
-from types import MappingProxyType
 from uuid import uuid4
 from weakref import WeakKeyDictionary
 
 import duckdb
 
 from abstractions.abstraction import ILayer
-from constants.warehouse.product import PRODUCTS
+from constants.model import Model
+from dependencies.repository import RepositoryDependency
 from exceptions.warehouse import PublicationError, StaleRelease
+from factories.repository import RepositoryFactory
 from migrations.records import PRODUCT_FIELDS
 from migrations.warehouse import initialize
-from models.release import Candidate, Release
-from repositories.warehouse import catalog
 from repositories.warehouse.reader import Reader
 from services.verification import has_current_evidence, verify
 from utilities.database.duckdb import transaction
@@ -33,12 +32,17 @@ logger = logging.getLogger("warehouse")
 
 
 class Warehouse(ILayer):
-    def __init__(self, path, scale):
+    def __init__(self, path, scale, *, repository_factory=None):
         if not isfinite(scale) or scale <= 0:
             raise ValueError("TPC-H scale must be finite and positive")
         self.path = os.fspath(path)  # str() would turn a missing setting into a database named "None"
         if not self.path:  # DuckDB would keep everything in memory, and every release would be gone at exit
             raise ValueError("A database path is required")
+        self.repository_factory = repository_factory or RepositoryFactory()
+        self.product_repository = RepositoryDependency(Model.PRODUCT).resolve(self.repository_factory)
+        self.candidates = RepositoryDependency(Model.CANDIDATE).resolve(self.repository_factory)
+        self.releases = RepositoryDependency(Model.RELEASE).resolve(self.repository_factory)
+        self.products = self.product_repository.products
         self.publish_lock = Lock()
         self.scale = scale
         self.pins = WeakKeyDictionary()  # live reader -> the artifacts prune must keep
@@ -70,7 +74,7 @@ class Warehouse(ILayer):
     @stage(logger, "active")
     def active(self):
         with self.connection() as connection:
-            return catalog.active(connection)
+            return self.releases.active(connection)
 
     @stage(logger, "reader")
     def reader(self):
@@ -85,11 +89,11 @@ class Warehouse(ILayer):
 
     @stage(logger, "build")
     def build(self, base, refresh, *, log=logger.info):
-        levels = list(dependency_levels())
+        levels = list(dependency_levels(self.products))
         refresh = set(refresh)
-        if refresh - PRODUCTS.keys():
-            raise ValueError(f"Unknown products: {sorted(refresh - PRODUCTS.keys())}")
-        manifest = {name: base.artifacts.get(name) for name in PRODUCTS}
+        if refresh - self.products.keys():
+            raise ValueError(f"Unknown products: {sorted(refresh - self.products.keys())}")
+        manifest = {name: base.artifacts.get(name) for name in self.products}
         with self.connection() as connection:
             evidence = self._artifact_catalog(connection, manifest)
         rebuilt = set()
@@ -97,7 +101,7 @@ class Warehouse(ILayer):
             for level in levels:
                 pending = {}
                 for name in level:
-                    product = PRODUCTS[name]
+                    product = self.products[name]
                     needs_rebuild = not self._has_current_evidence(name, evidence.get(manifest.get(name)))
                     if needs_rebuild or name in refresh or rebuilt.intersection(product.dependencies):
                         inputs = {dep: manifest[dep] for dep in product.dependencies}
@@ -110,50 +114,53 @@ class Warehouse(ILayer):
                     manifest[name] = future.result()
                     rebuilt.add(name)
         logger.info(
-            "base=%s rebuilt=%s reused=%s", base.id, sorted(rebuilt), sorted(PRODUCTS.keys() - rebuilt)
+            "base=%s rebuilt=%s reused=%s", base.id, sorted(rebuilt), sorted(self.products.keys() - rebuilt)
         )
-        return Candidate(base.id, MappingProxyType(manifest))
+        return self.candidates.stage(base.id, manifest)
 
     @stage(logger, "build_product")
     def _build_product(self, name, inputs, log):
-        product = PRODUCTS[name]
+        product = self.products[name]
         artifact = "artifact_" + uuid4().hex
         with self.connection() as connection, transaction(connection):
             log(f"START {monotonic():.3f} {product.owner}: {name}")
             sql = product.sql.format_map(inputs)
             connection.execute(f"CREATE TABLE {artifact} AS SELECT *, {PRODUCT_FIELDS} FROM ({sql})")
             checks = self._verify(connection, name, artifact)
-            catalog.record(connection, artifact, name, self.source, product.contract, inputs, checks)
+            self.candidates.record(connection, artifact, name, self.source, product.contract, inputs, checks)
         log(f"VERIFIED {monotonic():.3f} {name} {artifact} ({checks['rows']:,} rows)")
         return artifact
 
-    _verify = staticmethod(verify)
-    _artifact_catalog = staticmethod(catalog.artifact_catalog)
+    def _verify(self, connection, name, artifact):
+        return verify(connection, name, artifact, self.products)
+
+    def _artifact_catalog(self, connection, manifest):
+        return self.candidates.artifact_catalog(connection, manifest)
 
     def _has_current_evidence(self, name, row):
-        return has_current_evidence(self.source, name, row)
+        return has_current_evidence(self.source, name, row, self.products)
 
     @stage(logger, "publish")
     def publish(self, candidate):
         manifest = dict(candidate.artifacts)
         release_id = uuid4().hex
         with self.publish_lock, self.connection() as connection, transaction(connection):
-            current = catalog.current_id(connection)
+            current = self.releases.current_id(connection)
             if current != candidate.base_id:
                 raise StaleRelease(f"base {candidate.base_id} was superseded by {current}")
-            if manifest.keys() != PRODUCTS.keys():
+            if manifest.keys() != self.products.keys():
                 raise PublicationError("Release must contain exactly the declared products")
             evidence = self._artifact_catalog(connection, manifest)
-            for name, product in PRODUCTS.items():
+            for name, product in self.products.items():
                 inputs = {dep: manifest[dep] for dep in product.dependencies}
                 row = evidence.get(manifest[name])
                 if not self._has_current_evidence(name, row):
                     raise PublicationError(f"{name}: matching verification evidence or artifact is missing")
                 if row[3] is None or json.loads(row[3]) != inputs:
                     raise PublicationError(f"{name}: artifact inputs differ from release manifest")
-            catalog.publish(connection, release_id, manifest)
+            release = self.releases.publish(connection, release_id, manifest)
         logger.info("PUBLISHED %s replacing %s", release_id, candidate.base_id)
-        return Release(release_id, MappingProxyType(manifest))
+        return release
 
     @stage(logger, "prune")
     def prune(self):
@@ -163,12 +170,12 @@ class Warehouse(ILayer):
         """
         gc.collect()  # a reader whose request failed stays pinned, inside its own traceback, until this runs
         with self.publish_lock, self.connection() as connection, transaction(connection):
-            tables = catalog.artifact_tables(connection)
+            tables = self.releases.artifact_tables(connection)
             active = self.active()
             keep = {
                 artifact for held in [active.artifacts, *self.pins.values()] for artifact in held.values()
             }
             unreachable = [table for table in tables if table not in keep]
-            catalog.retire(connection, unreachable, active)
+            self.releases.retire(connection, unreachable, active)
         logger.info("PRUNED %d unreachable artifact versions", len(unreachable))
         return len(unreachable)

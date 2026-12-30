@@ -16,7 +16,6 @@ from controllers.responses import failure
 from decorators.access import Role
 from exceptions.app import ApplicationError
 from middlewares.security import security_headers, validate_transport
-from models.identity import Identity
 from utilities.budget import Budget, PrincipalBudget
 from utilities.tracing import request_id, stage
 
@@ -69,9 +68,9 @@ class Access(ILayer):
         identity = None
         if scheme.lower() == b"bearer" and token:
             if secrets.compare_digest(token, self.reader):
-                identity = Identity(None, "reader")
+                identity = self.accounts.repository.principal(None, "reader")
             elif self.operator and secrets.compare_digest(token, self.operator):
-                identity = Identity(None, "operator")
+                identity = self.accounts.repository.principal(None, "operator")
             elif len(token) == 43:
                 self.lookups.take()
                 identity = await run_in_threadpool(self.accounts.identify, token)

@@ -9,8 +9,10 @@ from ipaddress import ip_address, ip_network
 from time import monotonic
 
 from abstractions.abstraction import ILayer
+from constants.model import Model
+from dependencies.repository import RepositoryDependency
 from exceptions import app
-from models.record import Record
+from repositories.record import RecordRepository
 
 log = logging.getLogger("security")
 
@@ -37,7 +39,8 @@ class SecurityStores(ILayer):
     redis = mongo = None
 
     @ILayer.step(__name__, "security.configure")
-    def __init__(self):
+    def __init__(self, *, records: RecordRepository | None = None):
+        self.records = records or RepositoryDependency(Model.RECORD).resolve()
         self.audit_dsn = setting("AUDIT_DSN")
         redis_url = setting("REDIS_URL")
         mongo_url = setting("MONGO_URI")
@@ -60,7 +63,7 @@ class SecurityStores(ILayer):
     def charge(self, subject, limit):
         with available():
             key = "alpha:quota:" + sha256(subject.encode()).hexdigest()
-            record = Record()
+            record = self.records.new_record()
             count, ttl = self.redis.eval(
                 """
                 local key = KEYS[1]

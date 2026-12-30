@@ -20,13 +20,31 @@ the ten existing routes without starting a server.
 | `abstractions/`, `controllers/api/v1/` | Register request-scoped controllers with the original public paths and operation IDs |
 | `decorators/access.py` | Require an explicit role on each controller and share that policy with middleware and OpenAPI |
 | `configurations/`, `middlewares/` | Parse settings, validate service tokens, authorize and bound requests |
-| `factories/`, `dependencies/` | Construct services once per app and resolve them for each request |
+| `factories/`, `dependencies/` | Inject model classes into repositories and build services once per app |
 | `dtos/request/`, `models/`, `exceptions/` | Validate request bodies and define identities, product definitions, releases and domain errors |
 | `services/` | Manage accounts, admit refreshes, serve pinned reads and verify product contracts |
+| `orchestrator/api/v1/` | Coordinate one operation per request with injected application services |
 | `orchestrator/warehouse.py` | Own the database, schedule builds, pin readers and coordinate atomic publication |
 | `repositories/`, `migrations/` | Execute SQLite and DuckDB statements and initialize the existing catalog |
 | `constants/warehouse/`, `utilities/` | Define products, plan dependencies, bound traffic, trace requests and finalize transactions |
 | `scripts/`, `tests/` | Run local tools, operations, simulations and regression tests |
+
+Each controller receives a fresh orchestrator through FastAPI. The orchestrator
+uses an application-scoped service, so concurrent requests share admission locks
+and budgets. For example, the refresh orchestrator enters admission, prunes
+unreachable artifacts, builds a candidate and publishes the release. The
+controller converts application exceptions into HTTP errors and wraps results
+in the existing response envelope.
+
+The API and standalone warehouse resolve repositories at construction time.
+`RepositoryDependency` asks `RepositoryFactory` for the repository keyed by
+`Model`. The factory asks `ModelDependency` for the class from `ModelFactory`
+and passes it to the repository. Identity uses `AccountRepository`, record
+uses `RecordRepository`, and products, candidates and releases each have their
+own warehouse repository. The API shares its warehouse's product repository.
+To substitute a class for one warehouse, pass
+`repository_factory=RepositoryFactory(ModelFactory({Model.PRODUCT: CustomProduct}))`
+to `Warehouse`. Add new domain classes to both registries and the model enum.
 
 Alpha uses synchronous controller methods so FastAPI runs DuckDB and password
 work off the event loop. The services and repositories expose warehouse and

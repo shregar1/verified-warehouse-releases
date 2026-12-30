@@ -9,7 +9,6 @@ from time import time
 
 from abstractions.abstraction import ILayer
 from exceptions import app
-from models.identity import Identity
 from services.accounts import SESSION_SECONDS, digest
 
 
@@ -73,7 +72,7 @@ class CredentialsPolicy(ILayer):
         if repository.revoked(key, time()):
             return None
         # External tokens never grant write access to the warehouse.
-        return Identity(claims["sub"], "reader", key, claims["exp"])
+        return repository.principal(claims["sub"], "reader", key, claims["exp"])
 
     @ILayer.step(__name__, "request.decrypt")
     def decrypt(self, raw, headers):

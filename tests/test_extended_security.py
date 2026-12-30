@@ -138,12 +138,16 @@ class ExtendedTests(unittest.TestCase):
         for r in results:
             urn = r.headers["x-request-id"]
             self.assertEqual(urn, r.headers["x-transaction-urn"])
-            pair = [
-                e
-                for e in events
-                if e["extra"]["urn"] == urn and e["message"].startswith("stage=releases.products ")
-            ]
-            self.assertEqual([e["extra"]["parent"] for e in pair], ["controller.products"] * 2)
-            self.assertIn("event=starting", pair[0]["message"])
-            self.assertIn("event=completed", pair[1]["message"])
+            for step, parent in (
+                ("orchestrator.products", "controller.products"),
+                ("releases.products", "orchestrator.products"),
+            ):
+                pair = [
+                    e
+                    for e in events
+                    if e["extra"]["urn"] == urn and e["message"].startswith(f"stage={step} ")
+                ]
+                self.assertEqual([e["extra"]["parent"] for e in pair], [parent] * 2)
+                self.assertIn("event=starting", pair[0]["message"])
+                self.assertIn("event=completed", pair[1]["message"])
         self.assertEqual(request_id.get(), "-")

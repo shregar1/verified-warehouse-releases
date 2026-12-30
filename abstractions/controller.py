@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends
 
 from abstractions.abstraction import ILayer, reference_urn
 from controllers.responses import success
+from dependencies.orchestrator import OrchestratorDependency
 from dtos.response.envelope import Envelope
 from dtos.response.payloads import PAYLOADS
 from exceptions.app import ApplicationError
@@ -21,6 +22,9 @@ class ControllerLayer(ILayer):
     methods = ("GET",)
     status_code = 200
 
+    def __init__(self, orchestrator):
+        self.orchestrator = orchestrator
+
     @abstractmethod
     def handle(self, *args: Any, **kwargs: Any) -> Any:
         pass
@@ -29,7 +33,8 @@ class ControllerLayer(ILayer):
     def register(cls, router: APIRouter) -> None:
         # FastAPI resolves constructor dependencies per request. A synchronous
         # endpoint keeps DuckDB and password hashing off the event loop.
-        def endpoint(*, _controller, **kwargs):
+        def endpoint(*, _orchestrator, **kwargs):
+            _controller = cls(_orchestrator)
             with _controller.step(__name__, f"controller.{cls.name}"):
                 try:
                     data = sanitize(_controller.handle(**kwargs), cls.name)
@@ -39,7 +44,8 @@ class ControllerLayer(ILayer):
 
         signature = inspect.signature(cls.handle, eval_str=True)
         params = list(signature.parameters.values())[1:]
-        params.append(inspect.Parameter("_controller", inspect.Parameter.KEYWORD_ONLY, default=Depends(cls)))
+        provider = OrchestratorDependency(cls.name).provider()
+        params.append(inspect.Parameter("_orchestrator", inspect.Parameter.KEYWORD_ONLY, default=Depends(provider)))
         endpoint.__signature__ = signature.replace(parameters=params)
         router.add_api_route(
             cls.path,
