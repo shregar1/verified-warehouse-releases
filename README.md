@@ -37,9 +37,10 @@ calculation, including the independent check against the source tables.
 2. **Build in dependency order.** Once the shared line model is ready, two workers can build Sales
    and Fulfillment concurrently. Reporting waits for both. Each new version gets its own DuckDB table
    named `artifact_<id>`.
-3. **Verify each version.** Check the schema, require a unique non-null grain, then compare the result
-   with the source calculation using `EXCEPT ALL` in both directions. This catches extra rows, missing
-   rows and differences in duplicate counts. The artifact and its verification record commit together.
+3. **Verify each version.** Check the schema and require a unique, non-null grain. Compare every
+   business row with the independent source calculation by counting occurrences on both sides.
+   Large line tables are checked one order ID range at a time to limit memory and temporary disk use.
+   A missing, extra or changed row fails the build. The artifact and its verification record commit together.
 4. **Publish once.** A candidate holds the starting release ID and a proposed map of product names to
    artifact IDs. Under the publication lock, Alpha checks that the base is still current, every product
    is present and each artifact used the exact inputs in that map. One transaction writes the release,

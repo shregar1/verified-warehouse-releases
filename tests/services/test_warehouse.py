@@ -64,6 +64,8 @@ class WarehouseTests(IServiceTest, unittest.TestCase):
         test_contract_changes_with_every_part_of_a_definition() (None): Verify that contract changes with every part of a definition.
         test_reader_samples_pinned_schema_after_contract_change() (None): Verify that reader samples pinned schema after contract change.
         test_contract_rejects_independent_schema_and_grain_faults() (None): Verify that contract rejects independent schema and grain faults.
+        test_partitioned_reconciliation_matches_multiset_difference() (None): Check ranges against exact multiset differences.
+        test_partitioned_failure_keeps_published_release() (None): Check rollback after a late difference.
         test_missing_verified_table_cannot_publish() (None): Verify that missing verified table cannot publish.
         test_missing_base_table_rebuilds_its_descendants() (None): Verify that missing base table rebuilds its descendants.
         test_invalid_dependency_graph_does_not_stage_artifacts() (None): Verify that invalid dependency graph does not stage artifacts.
@@ -526,6 +528,83 @@ warehouse.build(warehouse.active(), (SALES,))
             self.assertEqual(connection.execute("SELECT count(*) FROM verified_artifact").fetchone(),
                              (len(PRODUCTS),))
             self.assertEqual(connection.execute("SELECT count(*) FROM duckdb_tables()").fetchone(), tables)
+
+    def test_partitioned_reconciliation_matches_multiset_difference(self):
+        """Compare range checks with the original exact difference on hostile inputs.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        repo = self.warehouse.product_repository
+        # With two rows per range the cuts are 3 and 5. Include both cuts, a
+        # nullable value, duplicate references, and keys beyond either end.
+        with self.warehouse.connection() as db, patch.object(repo, "_RECONCILE_ROWS", 2):
+            db.execute("""
+                CREATE TEMP TABLE business_rows AS
+                SELECT * FROM (VALUES (1, 10), (2, NULL), (3, 30), (4, 40), (5, 50)) t(order_id, net)
+            """)
+            for change in (
+                "SELECT * FROM business_rows ORDER BY order_id DESC",
+                "SELECT * FROM business_rows WHERE order_id <> 5",
+                "SELECT * FROM business_rows UNION ALL SELECT 0, 10",
+                "SELECT * FROM business_rows UNION ALL SELECT 6, 10",
+                "SELECT * FROM business_rows UNION ALL SELECT NULL, 10",
+                "SELECT * FROM business_rows UNION ALL SELECT 2, NULL",
+                "SELECT * FROM business_rows WHERE order_id <> 5 UNION ALL SELECT 1, 10",
+                "SELECT order_id, coalesce(net, 0) AS net FROM business_rows",
+                "SELECT order_id, CASE order_id WHEN 3 THEN 50 WHEN 5 THEN 30 ELSE net END AS net FROM business_rows",
+            ):
+                with self.subTest(change=change):
+                    db.execute(f"CREATE OR REPLACE TEMP TABLE raw_reference AS {change}")
+                    expected = db.execute("""
+                        (SELECT * FROM business_rows EXCEPT ALL SELECT * FROM raw_reference)
+                        UNION ALL
+                        (SELECT * FROM raw_reference EXCEPT ALL SELECT * FROM business_rows)
+                        LIMIT 1
+                    """).fetchone()
+                    self.assertEqual(repo.differs_from_reference(db, PRODUCTS[SHARED]), expected is not None)
+            db.execute("DELETE FROM business_rows")
+            self.assertTrue(repo.differs_from_reference(db, PRODUCTS[SHARED]))
+            db.execute("DELETE FROM raw_reference")
+            self.assertFalse(repo.differs_from_reference(db, PRODUCTS[SHARED]))
+
+    def test_partitioned_failure_keeps_published_release(self):
+        """Reject a corrupted last order without committing an artifact or its evidence.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        warehouse = self.warehouse
+        original = PRODUCTS[SHARED]
+        broken = replace(original, reference=f"""
+            SELECT * REPLACE (
+                CASE WHEN order_id = (SELECT max(l_orderkey) FROM lineitem)
+                     THEN NULL ELSE net END AS net
+            ) FROM ({original.reference})
+        """)
+        with patch.object(warehouse.product_repository, "_RECONCILE_ROWS", 20000), \
+                patch.dict(PRODUCTS, {SHARED: broken}):
+            with self.assertRaisesRegex(ContractError, "raw-source reconciliation"):
+                warehouse.build(self.base, (SHARED,))
+        self.assertEqual(warehouse.reader().release, self.base)
+        with warehouse.connection() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM verified_artifact").fetchone(),
+                             (len(PRODUCTS),))
+            self.assertEqual(db.execute("""
+                SELECT count(*) FROM duckdb_tables() WHERE starts_with(table_name, 'artifact_')
+            """).fetchone(), (len(PRODUCTS),))
 
     def test_missing_verified_table_cannot_publish(self):
         """Verify that missing verified table cannot publish.
