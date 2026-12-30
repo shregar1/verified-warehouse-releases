@@ -45,6 +45,27 @@ class ReleaseRepository(ILayer):
     def __init__(self, *, model: type[Release] = Depends(ModelDependency(Model.RELEASE))):
         self.model = model
 
+    @ILayer.step(__name__, "warehouse.refresh_replay")
+    def replay(self, connection, scope_hash):
+        row = connection.execute("""
+            SELECT request_hash, release_id, artifacts FROM refresh_replay
+            WHERE scope_hash = ? AND NOT is_deleted
+            AND created_at > timezone('UTC', now()) - INTERVAL '24 hours'
+        """, [scope_hash]).fetchone()
+        if row:
+            return row[0], self.model(row[1], MappingProxyType(json.loads(row[2])))
+
+    @ILayer.step(__name__, "warehouse.save_refresh")
+    def save_refresh(self, connection, scope_hash, request_hash, release):
+        connection.execute("""
+            DELETE FROM refresh_replay
+            WHERE created_at <= timezone('UTC', now()) - INTERVAL '24 hours' OR is_deleted
+        """)
+        connection.execute("""
+            INSERT INTO refresh_replay (scope_hash, request_hash, release_id, artifacts)
+            VALUES (?, ?, ?, ?)
+        """, [scope_hash, request_hash, release.id, json.dumps(dict(release.artifacts))])
+
     @ILayer.step(__name__, "warehouse.active")
     def active(self, connection):
         release_id, manifest = connection.execute("""

@@ -145,7 +145,18 @@ Optional `Idempotency-Key` and `X-Device-Fingerprint` values are logged for
 correlation. Use opaque identifiers of up to 255 characters from
 `A-Z a-z 0-9 : . _ ~ + / = -` without spaces. Keep credentials and personal
 data out of these fields. Only `Idempotency-Key` is recognized for retries.
-Logging it alone does not prevent a repeated operation.
+
+For `POST /refresh`, send a unique key for each intended refresh. Retry with
+the same key and product set for up to 24 hours. The same operator gets the
+original release ID and manifest even after a restart or later publication.
+A replay does not prune artifacts, spend build budget or change the active
+release. A historical manifest does not pin old artifacts. Use a new key to
+intentionally rebuild, or omit the header for the original behavior.
+
+Keyed successes return `Idempotency-Replayed: false` on the first write and
+`true` on retries. Each attempt gets fresh transaction and reference context.
+An overlapping write or changed payload returns HTTP 409. Retry an in-progress
+request with the same key. Failed writes that roll back leave the key available.
 
 The paired Swagger client supplies a fresh reference automatically.
 Failed requests return `FAILED` and an empty data object. Application

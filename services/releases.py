@@ -1,9 +1,11 @@
+import hashlib
+import json
 import logging
 from contextlib import contextmanager
 from decimal import Decimal
 from threading import Lock
 
-from abstractions.abstraction import ILayer
+from abstractions.abstraction import ILayer, actor
 from constants.model import Model
 from dependencies.repository import RepositoryBinding
 from dtos.request.refresh import Refresh
@@ -77,8 +79,40 @@ class ReleaseService(ILayer):
         return self.warehouse.build(self.warehouse.active(), products)
 
     @stage(logger, "releases.publish")
-    def publish(self, candidate):
+    def publish(self, candidate, replay=None):
+        if replay:
+            return self.warehouse.publish(candidate, replay=replay)
         return self.warehouse.publish(candidate)
+
+    @contextmanager
+    def claim(self, body: Refresh):
+        if not self.idempotency_key:
+            yield None, None
+            return
+        identity = actor.get()
+        if identity is None:
+            raise app.AccessDenied()
+        scope = ["POST /refresh", identity.user_urn, identity.username, identity.role, self.idempotency_key]
+        key = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+        payload = hashlib.sha256(json.dumps(sorted(set(body.products))).encode()).hexdigest()
+        # The warehouse owns the DuckDB file exclusively. Claim before lookup
+        # and retain ownership until publication commits or rolls back.
+        warehouse = self.warehouse
+        with warehouse.claim_lock:
+            if key in warehouse.refresh_claims:
+                raise app.ReplayInProgress()
+            warehouse.refresh_claims.add(key)
+        try:
+            with warehouse.connection() as connection:
+                stored = warehouse.releases.replay(connection, key)
+            if stored and stored[0] != payload:
+                raise app.ReplayMismatch()
+            if stored:
+                logger.info("Replaying refresh release=%s", stored[1].id)
+            yield (key, payload), stored[1] if stored else None
+        finally:
+            with warehouse.claim_lock:
+                warehouse.refresh_claims.remove(key)
 
     @contextmanager
     def admit(self, body: Refresh):

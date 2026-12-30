@@ -93,7 +93,7 @@ def forward(method, path, body, auth, context_headers):
         conn.request(method, path, body, {"Authorization": auth, "Content-Type": "application/json", **context_headers})
         with conn.getresponse() as res:
             headers = {k: v for k, v in res.getheaders()
-                       if k.lower() in {"content-type", "x-request-id", "x-transaction-urn", "x-transaction-id", "x-reference-urn", "x-reference-id", "retry-after"}}
+                       if k.lower() in {"content-type", "idempotency-replayed", "x-request-id", "x-transaction-urn", "x-transaction-id", "x-reference-urn", "x-reference-id", "retry-after"}}
             return Response(res.read(), res.status, headers=headers)
 
 

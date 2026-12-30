@@ -1,3 +1,5 @@
+from fastapi import Response
+
 from abstractions.controller import ControllerLayer
 from decorators.access import Role, access
 from dtos.request.refresh import Refresh
@@ -45,5 +47,8 @@ class RefreshController(ControllerLayer):
     name = "refresh"
     methods = ("POST",)
 
-    def handle(self, body: Refresh):
-        return self.orchestrator.execute(body)
+    def handle(self, body: Refresh, response: Response):
+        result, replayed = self.orchestrator.execute(body)
+        if self.idempotency_key:
+            response.headers["Idempotency-Replayed"] = str(replayed).lower()
+        return result

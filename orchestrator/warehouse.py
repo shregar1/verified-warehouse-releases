@@ -42,6 +42,8 @@ class Warehouse(ILayer):
         self._candidates = RepositoryBinding(Model.CANDIDATE, self.repository_factory)
         self._releases = RepositoryBinding(Model.RELEASE, self.repository_factory)
         self.publish_lock = Lock()
+        self.refresh_claims = set()
+        self.claim_lock = Lock()
         self.scale = scale
         self.pins = WeakKeyDictionary()  # live reader -> the artifacts prune must keep
         # Held until close(): DuckDB's file lock keeps every other process out of the database.
@@ -155,7 +157,7 @@ class Warehouse(ILayer):
         return has_current_evidence(self.source, name, row, self.products)
 
     @stage(logger, "publish")
-    def publish(self, candidate):
+    def publish(self, candidate, *, replay=None):
         manifest = dict(candidate.artifacts)
         release_id = uuid4().hex
         with self.publish_lock, self.connection() as connection, transaction(connection):
@@ -173,6 +175,8 @@ class Warehouse(ILayer):
                 if row[3] is None or json.loads(row[3]) != inputs:
                     raise PublicationError(f"{name}: artifact inputs differ from release manifest")
             release = self.releases.publish(connection, release_id, manifest)
+            if replay:
+                self.releases.save_refresh(connection, *replay, release)
         logger.info("PUBLISHED %s replacing %s", release_id, candidate.base_id)
         return release
 

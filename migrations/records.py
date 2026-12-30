@@ -9,6 +9,10 @@ from dependencies.repository import RepositoryDependency
 FIELDS = RepositoryDependency(Model.RECORD).resolve().fields
 BUSINESS = "* EXCLUDE (" + ", ".join(FIELDS) + ")"
 CATALOG = {
+    "refresh_replay": (
+        "scope_hash, request_hash, release_id, artifacts",
+        "scope_hash VARCHAR PRIMARY KEY, request_hash VARCHAR, release_id VARCHAR, artifacts JSON",
+    ),
     "source_snapshot": ("id, scale", "id VARCHAR PRIMARY KEY, scale DOUBLE"),
     "verified_artifact": (
         "id, product, source, contract, inputs, checks",

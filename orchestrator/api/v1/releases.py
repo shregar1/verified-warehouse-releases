@@ -47,7 +47,10 @@ class ProductOrchestrator(OrchestratorLayer[ReleaseService]):
 class RefreshOrchestrator(OrchestratorLayer[ReleaseService]):
     @ILayer.step(__name__, "orchestrator.refresh")
     def execute(self, body: Refresh):
-        with self.service.admit(body):
-            self.service.prune()
-            candidate = self.service.build(body.products)
-            return public_release(self.service.publish(candidate))
+        with self.service.claim(body) as (replay, previous):
+            if previous:
+                return public_release(previous), True
+            with self.service.admit(body):
+                self.service.prune()
+                candidate = self.service.build(body.products)
+                return public_release(self.service.publish(candidate, replay)), False

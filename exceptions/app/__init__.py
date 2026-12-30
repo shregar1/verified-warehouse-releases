@@ -25,6 +25,14 @@ class InvalidProducts(ApplicationError):
     key = "INVALID_PRODUCTS"
 
 
+class ReplayInProgress(ApplicationError):
+    key = "IDEMPOTENCY_IN_PROGRESS"
+
+
+class ReplayMismatch(ApplicationError):
+    key = "IDEMPOTENCY_PAYLOAD_MISMATCH"
+
+
 class RefreshBusy(ApplicationError):
     key = "REFRESH_BUSY"
 

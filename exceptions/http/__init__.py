@@ -9,6 +9,8 @@ RESPONSES = {
     app.UnknownProduct: (404, "Unknown product"),
     app.ProductUnavailable: (404, "Product unavailable"),
     app.InvalidProducts: (422, "Unknown products"),
+    app.ReplayInProgress: (409, "This refresh is still running, retry with the same key"),
+    app.ReplayMismatch: (409, "This key was already used with a different payload"),
     app.RefreshBusy: (409, "Another refresh is running"),
     app.ReleaseChanged: (409, "Release changed, retry refresh"),
     app.RefreshFailed: (500, "Refresh failed"),
