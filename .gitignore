@@ -31,3 +31,4 @@ dist/
 htmlcov/
 
 /docs/attack.md
+/docs/architecture-defense.md
