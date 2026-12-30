@@ -160,6 +160,12 @@ class ServerTests(unittest.TestCase):
             opened.assert_not_called()
             self.assertIn("WAREHOUSE_TOKEN", errors.getvalue())
 
+    def test_graceful_shutdown_checkpoints_without_closing_the_owner(self):
+        with self.client as client:
+            release = client.post("/refresh", json={}).json()
+        self.assertFalse(Path(f"{self.path}.wal").exists())
+        self.assertEqual(self.warehouse.active().id, release["id"])
+
     def test_process_publishes_serves_and_stops_on_sigterm(self):
         self.warehouse.build(self.warehouse.active(), ())  # an earlier start that died before publishing
         self.warehouse.close()

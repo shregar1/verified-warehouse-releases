@@ -106,6 +106,11 @@ class Warehouse:
     def connection(self):
         return self.database.cursor()
 
+    def checkpoint(self):
+        """Flush the write-ahead log after requests have drained."""
+        with self.connection() as connection:
+            connection.execute("CHECKPOINT")
+
     def _initialize(self):
         with self.connection() as connection, transaction(connection):
             connection.execute("""

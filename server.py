@@ -4,6 +4,7 @@ import argparse
 import logging
 import os
 import signal
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from pathlib import Path
 from threading import Lock
@@ -40,7 +41,15 @@ def _rows(rows):
 def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
     tokens = service_tokens(token, operator_token)
     accounts = Accounts(f"{warehouse.path}.auth.sqlite3")
-    app = FastAPI(title="Verified warehouse")
+
+    @asynccontextmanager
+    async def lifespan(app):
+        yield
+        # Uvicorn drains requests before graceful shutdown and skips this on forced exit.
+        # Interpreter teardown alone can leave a WAL behind on Python 3.11.
+        warehouse.checkpoint()
+
+    app = FastAPI(title="Verified warehouse", lifespan=lifespan)
     app.add_middleware(Access, accounts=accounts, tokens=tokens, clock=clock)
     refreshing = Lock()
     builds = Budget(10, clock)
