@@ -56,7 +56,7 @@ def verify(repository, connection, name, artifact):
         raise ExceptionDependency.create(ContractError, f"{name}: schema mismatch")
     if repository.invalid_grain(connection, product, artifact):
         raise ExceptionDependency.create(ContractError, f"{name}: duplicate or null grain")
-    if repository.differs_from_reference(connection):
+    if repository.differs_from_reference(connection, product):
         raise ExceptionDependency.create(ContractError, f"{name}: raw-source reconciliation failed")
     rows = repository.row_count(connection, artifact)
     return {"rows": rows, "schema": True, "grain": True, "reconciled": True}

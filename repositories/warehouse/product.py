@@ -73,7 +73,7 @@ class ProductRepository(IWarehouseRepository):
         materialize(connection, product, artifact, inputs) (None): Create the candidate table using the selected input artifacts.
         schemas(connection, product, artifact) (tuple): Compare the candidate columns with the declared reference schema.
         invalid_grain(connection, product, artifact) (bool): Detect null or duplicate keys at the declared product grain.
-        differs_from_reference(connection) (bool): Check for differences between the candidate and the independent reference query.
+        differs_from_reference(connection, product) (bool): Check for differences between the candidate and the independent reference query.
         row_count(connection, artifact) (Any): Count the materialized rows for the verification record.
 
     Example:
@@ -173,27 +173,64 @@ class ProductRepository(IWarehouseRepository):
             is not None
         )
 
-    def differs_from_reference(self, connection):
-        """Check for differences between the candidate and the independent reference query.
+    # Per-query target, not a hard limit on a skewed key range.
+    _RECONCILE_ROWS = 1_000_000
+
+    def differs_from_reference(self, connection, product):
+        """Compare exact row multiplicities in disjoint ranges of the leading grain key.
 
         Args:
-            connection (Connection): Open database connection for this unit of work.
+            connection (Connection): Cursor holding the candidate and the materialized reference.
+            product (Product): Contract whose grain determines the partition key.
 
         Returns:
-            bool: Whether the differs from reference check succeeds.
+            bool: True if any business row occurs a different number of times on the two sides.
 
         Raises:
             None.
         """
-        return (
-            connection.execute("""
-            (SELECT * FROM business_rows EXCEPT ALL SELECT * FROM raw_reference)
-            UNION ALL
-            (SELECT * FROM raw_reference EXCEPT ALL SELECT * FROM business_rows)
-            LIMIT 1
-        """).fetchone()
-            is not None
-        )
+        key = '"' + product.grain[0].replace('"', '""') + '"'
+        low, high, rows = connection.execute(
+            f"SELECT min({key}), max({key}), count(*) FROM business_rows"
+        ).fetchone()
+        # Large line tables have numeric order IDs. Range filters let DuckDB skip
+        # unrelated row groups. Other products and empty candidates need one pass.
+        cuts = ()
+        if rows > self._RECONCILE_ROWS and type(low) is int:
+            batches = (rows + self._RECONCILE_ROWS - 1) // self._RECONCILE_ROWS
+            width = (high - low) // batches + 1
+            cuts = range(low + width, high + 1, width)
+
+        lower = None
+        for upper in (*cuts, None):
+            # The reference can contain nulls or keys outside the candidate's
+            # range. Leave both ends open and include nulls in the first pass.
+            if lower is None and upper is None:
+                predicate = "TRUE"
+            elif lower is None:
+                predicate = f"({key} IS NULL OR {key} < {upper})"
+            elif upper is None:
+                predicate = f"{key} >= {lower}"
+            else:
+                predicate = f"{key} >= {lower} AND {key} < {upper}"
+
+            # Equal rows fall into the same range. Group the full business row,
+            # including nullable fields, and cancel one occurrence at a time.
+            difference = connection.execute(f"""
+                SELECT * EXCLUDE (__alpha_delta)
+                FROM (
+                    SELECT 1 AS __alpha_delta, * FROM business_rows WHERE {predicate}
+                    UNION ALL
+                    SELECT -1 AS __alpha_delta, * FROM raw_reference WHERE {predicate}
+                ) AS occurrences
+                GROUP BY ALL
+                HAVING sum(__alpha_delta) <> 0
+                LIMIT 1
+            """).fetchone()
+            if difference is not None:
+                return True
+            lower = upper
+        return False
 
     def row_count(self, connection, artifact):
         """Count the materialized rows for the verification record.
