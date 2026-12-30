@@ -1,8 +1,9 @@
 """Run a deterministic publication race over genuine TPC-H products."""
 
 import argparse
+import logging
+import sys
 from pathlib import Path
-from threading import Lock
 
 from warehouse import StaleRelease, Warehouse
 
@@ -17,25 +18,20 @@ def main():
     parser.add_argument("--db", type=Path, default=Path(".demo/warehouse.duckdb"))
     parser.add_argument("--scale", type=float, default=1)
     args = parser.parse_args()
-
-    output_lock = Lock()
-
-    def log(message):
-        with output_lock:
-            print(message, flush=True)
+    logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
 
     args.db.parent.mkdir(parents=True, exist_ok=True)
     warehouse = Warehouse(args.db, args.scale)
     base = warehouse.active()
     if base.id is None:
-        base = warehouse.publish(warehouse.build(base, (), log=log))
+        base = warehouse.publish(warehouse.build(base, ()))
     pinned = warehouse.reader()
     print(f"BASE {base.id} source={warehouse.source} SF={args.scale:g}")
 
     print("Sales verifies a candidate and pauses before publication.")
-    stale = warehouse.build(base, (SALES,), log=log)
+    stale = warehouse.build(base, (SALES,))
     print("Shared models publishes a replacement with rebuilt consumers.")
-    upstream = warehouse.publish(warehouse.build(base, (SHARED,), log=log))
+    upstream = warehouse.publish(warehouse.build(base, (SHARED,)))
     print(f"UPSTREAM RELEASE {upstream.id}")
 
     try:
@@ -46,15 +42,17 @@ def main():
         raise AssertionError("The stale candidate became visible")
 
     assert warehouse.reader().release.id == upstream.id
-    recovered = warehouse.publish(warehouse.build(upstream, (SALES,), log=log))
+    recovered = warehouse.publish(warehouse.build(upstream, (SALES,)))
     assert recovered.artifacts[SHARED] == upstream.artifacts[SHARED]
     assert warehouse.reader().release.id == recovered.id
     assert pinned.release.id == base.id
     print(f"RECOVERED {recovered.id} shared={recovered.artifacts[SHARED]}")
+    warehouse.prune()
     print(f"PINNED {pinned.release.id} monthly_rows={pinned.count(REPORT)}")
     print("MONTHLY SAMPLE (month, booked net, shipped lines, on-time lines)")
     for row in warehouse.reader().sample(REPORT):
         print(*row)
+    warehouse.close()
 
 
 if __name__ == "__main__":

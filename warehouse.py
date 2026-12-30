@@ -1,6 +1,9 @@
 """Local warehouse, verified artifact catalog, and atomic release coordinator."""
 
+import gc
 import json
+import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -9,10 +12,13 @@ from threading import Lock
 from time import monotonic
 from types import MappingProxyType
 from uuid import uuid4
+from weakref import WeakKeyDictionary
 
 import duckdb
 
 from products import PRODUCTS, dependency_levels
+
+logger = logging.getLogger(__name__)
 
 
 class ContractError(RuntimeError):
@@ -29,13 +35,22 @@ class StaleRelease(PublicationError):
 
 @contextmanager
 def transaction(connection):
-    connection.execute("BEGIN")
+    last = "ROLLBACK"
     try:
+        connection.execute("BEGIN")
         yield
-        connection.execute("COMMIT")
-    except BaseException:
-        connection.execute("ROLLBACK")
-        raise
+        last = "COMMIT"
+    finally:
+        try:
+            connection.execute(last)
+        except BaseException:
+            # DuckDB can now serve rows it never stored, and corrupt the file when it closes. The file and its log are
+            # still sound, so leave without closing. An interrupt counts too: it can hide the failure, and a pending
+            # one is raised on entering the next function, so the exit has to stay in this finally.
+            try:
+                logger.critical("%s failed; exiting with status 70 so the next start recovers", last, exc_info=True)
+            finally:
+                os._exit(70)
 
 
 @dataclass(frozen=True)
@@ -71,24 +86,25 @@ class Warehouse:
     def __init__(self, path, scale):
         if not isfinite(scale) or scale <= 0:
             raise ValueError("TPC-H scale must be finite and positive")
-        self.path = str(path)
+        self.path = os.fspath(path)  # str() would turn a missing setting into a database named "None"
+        if not self.path:  # DuckDB would keep everything in memory, and every release would be gone at exit
+            raise ValueError("A database path is required")
         self.publish_lock = Lock()
-        self.connection_lock = Lock()
         self.scale = scale
-        with self.connection() as connection:
-            connection.install_extension("tpch")
+        self.pins = WeakKeyDictionary()  # live reader -> the artifacts prune must keep
+        # Held until close(): DuckDB's file lock keeps every other process out of the database.
+        self.database = duckdb.connect(self.path, config={"threads": 2})
         self.source = self._initialize()
 
-    @contextmanager
+    def close(self):
+        """Call once no other thread is using the warehouse, and never after an interrupt.
+
+        A statement that is still running may never return.
+        """
+        self.database.close()
+
     def connection(self):
-        # DuckDB can race when one thread opens the file as another closes its last handle.
-        with self.connection_lock:
-            connection = duckdb.connect(self.path, config={"threads": 2})
-        try:
-            yield connection
-        finally:
-            with self.connection_lock:
-                connection.close()
+        return self.database.cursor()
 
     def _initialize(self):
         with self.connection() as connection, transaction(connection):
@@ -105,8 +121,9 @@ class Warehouse:
             existing = connection.execute("SELECT id, scale FROM source_snapshot").fetchone()
             if existing:
                 if existing[1] != self.scale:
-                    raise ValueError(f"Existing data uses scale {existing[1]}; choose a different database")
+                    raise ValueError(f"Existing data uses scale {existing[1]}; use that scale or a different database")
                 return existing[0]
+            connection.install_extension("tpch")
             connection.execute("LOAD tpch")
             connection.execute("CALL dbgen(sf = ?)", [self.scale])
             source = uuid4().hex
@@ -122,17 +139,21 @@ class Warehouse:
         return Release(release_id, MappingProxyType(json.loads(manifest) if manifest else {}))
 
     def reader(self):
-        release = self.active()
-        if release.id is None:
-            raise PublicationError("No verified release is available")
-        return Reader(self, release)
+        # Under the lock so prune cannot run between reading the release and pinning it.
+        with self.publish_lock:
+            release = self.active()
+            if release.id is None:
+                raise PublicationError("No verified release is available")
+            reader = Reader(self, release)
+            self.pins[reader] = release.artifacts
+        return reader
 
-    def build(self, base, refresh, *, log=print):
+    def build(self, base, refresh, *, log=logger.info):
         levels = list(dependency_levels())
         refresh = set(refresh)
         if refresh - PRODUCTS.keys():
             raise ValueError(f"Unknown products: {sorted(refresh - PRODUCTS.keys())}")
-        manifest = dict(base.artifacts)
+        manifest = {name: base.artifacts.get(name) for name in PRODUCTS}
         with self.connection() as connection:
             catalog = self._artifact_catalog(connection, manifest)
         rebuilt = set()
@@ -228,4 +249,27 @@ class Warehouse:
                     raise PublicationError(f"{name}: artifact inputs differ from release manifest")
             connection.execute("INSERT INTO release VALUES (?, ?)", [release_id, json.dumps(manifest)])
             connection.execute("UPDATE active_release SET id = ? WHERE slot = 1", [release_id])
+        logger.info("PUBLISHED %s replacing %s", release_id, candidate.base_id)
         return Release(release_id, MappingProxyType(manifest))
+
+    def prune(self):
+        """Drop every artifact version that neither the active release nor a live reader holds.
+
+        Call it while no build is running and no candidate waits to publish: theirs are dropped too.
+        """
+        gc.collect()  # a reader whose request failed stays pinned, inside its own traceback, until this runs
+        with self.publish_lock, self.connection() as connection, transaction(connection):
+            tables = [table for table, in connection.execute("""
+                SELECT table_name FROM duckdb_tables()
+                WHERE database_name = current_database() AND schema_name = 'main'
+                  AND regexp_full_match(table_name, 'artifact_[0-9a-f]{32}')
+            """).fetchall()]
+            active = self.active()
+            keep = {artifact for held in [active.artifacts, *self.pins.values()] for artifact in held.values()}
+            unreachable = [table for table in tables if table not in keep]
+            for table in unreachable:
+                connection.execute(f"DROP TABLE {table}")
+            connection.execute("DELETE FROM verified_artifact WHERE id IN (SELECT unnest(?::VARCHAR[]))", [unreachable])
+            connection.execute("DELETE FROM release WHERE id IS DISTINCT FROM ?", [active.id])
+        logger.info("PRUNED %d unreachable artifact versions", len(unreachable))
+        return len(unreachable)

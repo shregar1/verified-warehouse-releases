@@ -7,7 +7,7 @@ why a candidate can pass its contract and still be stale.
 ## Run the demo
 
 From the project directory, with [uv](https://docs.astral.sh/uv/) and Python 3.11
-or newer available:
+to 3.14 available:
 
 ```sh
 uv run --locked python demo.py
@@ -16,17 +16,219 @@ uv run --locked python demo.py
 The first run installs pinned DuckDB and its matching TPC-H extension, generates
 SF1 locally, and publishes all four products. It stages a Sales candidate,
 publishes a competing shared-model refresh, rejects the stale candidate, and
-rebuilds Sales and Reporting on the new release. Look for `REJECTED` and
-`RECOVERED` and compare the release IDs on the `BASE`, `UPSTREAM RELEASE`, and
-`PINNED` lines. Sales and Fulfillment print monotonic timestamps so their
-execution overlap is visible.
+rebuilds Sales and Reporting on the new release. Then it prunes what neither the
+active release nor a reader uses. Look for `REJECTED` and `RECOVERED` and
+compare the release IDs on the `BASE`, `UPSTREAM RELEASE`, and `PINNED` lines.
+Sales and Fulfillment print monotonic timestamps so their execution overlap is
+visible.
 
 The database defaults to `.demo/warehouse.duckdb`. Rerunning uses the existing
 source snapshot and stages new artifact versions. Use `--db PATH` for a separate
 database and `--scale 0.01` for a quicker run. Use a new path when changing
-scale. Allow several GB of disk space at SF1 since historical versions are kept.
-Run a single demo process per database. Initial dependency and extension
-installation can require network access.
+scale. At SF1, allow 1 GB of disk space and about 4 GB of memory, which the
+process keeps until it exits. Initial dependency and extension installation can
+require network access.
+
+## Run the server
+
+**Migration:** `WAREHOUSE_TOKEN` is required even for localhost and now
+grants read access only. Set a different `WAREHOUSE_OPERATOR_TOKEN` to
+bootstrap accounts and run refreshes. Use a secret manager in production.
+For a local run, generate fresh credentials in the current shell and keep
+that shell available for authenticated calls.
+
+```sh
+export WAREHOUSE_TOKEN="$(openssl rand -hex 32)"
+export WAREHOUSE_OPERATOR_TOKEN="$(openssl rand -hex 32)"
+uv run --locked python server.py
+```
+
+This starts the coordinator as an HTTP server on `127.0.0.1:8000`, so other
+programs query the warehouse without opening the DuckDB file. It takes the same
+`--db` and `--scale` options as the demo, plus `--host` and `--port`, and
+publishes a first release if the database has none. Interactive docs are at
+`/docs`.
+
+| Request | Result |
+| --- | --- |
+| `GET /health` | Public liveness only, `{"status":"ok"}` |
+| `GET /release` | Active release and its artifact per product |
+| `GET /products` | Declared products with owner, dependencies, and grain |
+| `GET /products/{name}` | Row count and three sample rows from one pinned release |
+| `POST /refresh` with `{"products": [...]}` as `application/json` | Rebuilds those products and their consumers, then publishes |
+
+Decimal values are returned as strings. One refresh runs at a time. Another that
+arrives meanwhile gets 409 at once, so pause before retrying. A refresh is
+answered when its build ends, about 8 s at SF1 on an idle machine, so give
+clients a longer timeout than that. After a deploy that adds or changes a
+product, send a refresh. Until then the server keeps serving the release it has,
+and answers 404 for a product that release does not hold.
+
+### Accounts and permissions
+
+Only `GET /health` and `POST /auth/login` are public. Send
+`Authorization: Bearer <token>` on every other request, including requests
+for the documentation and schema. Use an HTTP client that can supply the
+header when opening `/docs`. Never put a token in the URL.
+
+| Request | Required access | Result |
+| --- | --- | --- |
+| `POST /auth/users` | Operator | Creates a user and returns their username and role (201) |
+| `POST /auth/login` | Username and password | Returns `access_token`, `token_type` and `expires_in` in seconds |
+| `GET /auth/me` | Any bearer | Returns the role and username (null for a service token) |
+| `POST /auth/logout` | User session | Invalidates the current session |
+| `DELETE /auth/users/{username}` | Operator | Removes another user and invalidates all their sessions |
+
+Send JSON with `username` and `password` for both creation and login. For
+creation, optionally add `role` (`reader` by default or `operator`). Use
+3–64 lowercase ASCII letters, digits, dots, underscores or hyphens for a
+username, starting with a letter or digit. Use 12–128 characters for a
+password. Supply the following shape with a fresh secret via a trusted
+client. Do not use the placeholder as a password.
+
+```json
+{"username":"sales.reader","password":"<generated secret>","role":"reader"}
+```
+
+Readers can fetch warehouse data. Only operators can refresh it and
+manage users. Missing or invalid credentials return 401. Insufficient
+permissions return 403. Service tokens are configured at startup. Rotate
+them by changing the environment and restarting the server. Removing the
+operator environment token does not disable previously created operators.
+
+User sessions last eight hours and survive restarts. Alpha stores salted
+scrypt password verifiers and session digests in `<db>.auth.sqlite3`.
+Keep the directory private, protect this file separately from the DuckDB
+snapshot and include it in offline backups. Restoring an older account
+store can restore deleted users or revoked sessions. Clear restored
+sessions and reconcile users before bringing the service back online.
+
+### Request limits
+
+Send JSON bodies up to 8 KiB within 10 seconds. Refresh accepts up to 32
+names of at most 64 characters each. The single worker allows 64 concurrent
+connections/tasks. Rolling one-minute budgets are shared across callers.
+They allow 300 authenticated requests, 120 public health checks, 60 failed
+bearer checks, 360 session lookups, 10 login attempts and 10 refresh
+builds. At most two password computations run at once. Honor `Retry-After`
+on 429 responses. See [deployment controls](SECURITY-REVIEW.md) before
+routing external traffic.
+
+### Operation
+
+Run the server under a supervisor that restarts it after any abnormal exit and
+kills it when a stop takes too long. Let the supervisor start Python itself,
+because a kill that reaches only `uv run` leaves the server running with the
+file locked:
+
+```sh
+uv sync --locked
+.venv/bin/python server.py
+```
+
+Use `/health` as the liveness check. It answers only once the first release is
+published, so give a first start that long.
+
+- `SIGTERM` or Ctrl-C finishes the requests in progress and exits with status 0.
+  A later Ctrl-C can cut a refresh short: its client gets an error, although the
+  new release may still publish. Further signals have no effect. Before the
+  server accepts requests, `SIGTERM` ends it at once, and the next start builds
+  again. In a container, that takes an init process, which `docker run --init`
+  adds.
+- It prunes before the first build and before each refresh, so the database
+  stops growing after the first few.
+- On a full disk it keeps serving the last release, and can restart there.
+  Refreshes fail, and usually end the process, until there is space again.
+- A refresh that fails can keep the space it wrote until a later one rebuilds
+  `line_financials` or the server restarts, so restart a server whose refreshes
+  keep failing.
+- To back up, copy the database file after the server has stopped, or after
+  `close()`, together with the `.wal` file beside it if there is one. After an
+  abnormal exit, the newest releases can be in that file alone. Before
+  restoring, delete the `.wal` file left beside the database, or DuckDB replays
+  it over the copy.
+
+## Use it from Python
+
+`Warehouse.reader()` is the supported consumer interface. Each call opens a
+session that pins a release and exposes product counts and sample rows.
+`demo.py` is a complete example. The SQL in `products.py` is trusted: it runs as
+written.
+
+- **Ownership.** A `Warehouse` holds its database file until `close()`. A second
+  process on the same file, the demo or a server included, fails at start.
+  Create one `Warehouse` per database, and call `close()` after every other
+  thread has finished with it, but never after an interrupt. While it runs, do
+  not open the file any other way in that process, not even to copy it: closing
+  that handle releases DuckDB's lock, and a second process gets in.
+- **Pruning.** `prune()` drops every artifact version that neither the active
+  release nor a live reader holds. Call it between builds: a build that it
+  overtakes fails, and a candidate is refused publication. Freed space is
+  reused, and the file may not shrink.
+- **Events.** Builds, publications, and prunes go to the `warehouse` logger.
+  Configure `logging` to see them.
+- **Failures.** When anything stops a commit or a rollback, Ctrl-C included, the
+  process exits with status 70 and the next start recovers, so run a long-lived
+  coordinator under something that restarts it. End the process after any other
+  interrupt too, without `close()`, which may then never return, so keep it out
+  of a `finally`. `active()` tells whether an interrupted publication took
+  effect.
+
+## Run the API simulation
+
+From the Alpha project directory, run with Make and uv.
+
+```sh
+make simulation
+SIMULATION_SEED=42 make simulation
+```
+
+The first command picks a seed and prints a replay command. The second
+repeats a specific sequence of refresh targets. Release and artifact IDs
+are unique to each run. To use an environment with the locked development
+dependencies already installed, run `make simulation PYTHON=.venv/bin/python`.
+
+The simulation calls all ten API operations in process against a temporary
+SF0.01 DuckDB file. It needs no running server or Meridian checkout. First use
+may download the TPC-H extension. The demo database is untouched. The simulation advances a test clock so
+the 27 refreshes can run without sleeping. The stress test uses real time.
+
+The 102 requests cover account creation, login, identity, permission denial,
+logout, revocation, account deletion, invalid inputs, the first refresh after
+a contract upgrade, repeated and duplicate targets, empty lists and 20 generated
+refreshes. Each successful refresh checks exactly which products changed,
+then reads the active release and monthly report back. The run stops on
+the first failed check and exits nonzero on failure or uncovered operations.
+
+## Run the adversarial tests
+
+```sh
+make adversarial
+```
+
+This opt-in command runs the repository tests, a concurrent failure and
+recovery test, then 100 isolated simulations with seeds 1 through 100.
+Allow several minutes. Up to four simulations run at once. The server
+process test needs permission to bind a temporary loopback port.
+
+The stress test pauses a build before publication, checks 40 reads,
+40 conflicting refreshes and 40 invalid requests, then forces the build
+to fail. It verifies recovery, checks 160 more reads across five refreshes
+and reopens the database to confirm the last release persisted.
+
+Each invocation prints its own ignored `.demo/adversarial-*/` directory.
+It contains `suite.log`, `stress.log`, `results.csv` and a numbered log per
+seed. A failed stage, timeout, incomplete run, repeated sequence or missing
+product subset makes the command exit nonzero. To investigate, rerun a
+specific seed or the stress test alone.
+
+```sh
+SIMULATION_SEED=42 make simulation
+uv run --locked python -m unittest -v scripts.stress
+```
+
+See the [security review](SECURITY-REVIEW.md) before exposing the local
+server through a proxy or tunnel.
 
 ## Run the tests
 
@@ -35,13 +237,12 @@ uv run --locked python -m unittest -v
 ```
 
 Tests generate SF0.01 in isolated temporary databases. They cover competing
-publishers and concurrent readers, stale or missing artifacts, contract upgrades,
-schema and grain faults, and an independent Python check of the monthly totals.
-They also exercise DuckDB memory exhaustion and abrupt process exit on both sides
-of the publication commit.
+publishers and concurrent readers, stale or missing artifacts, changed product
+definitions, schema and grain faults, pruning, and an independent Python check
+of the monthly totals. They also exercise DuckDB memory exhaustion, failed
+commits, and abrupt process exit on both sides of the publication commit, and
+run the demo and the server as programs.
 
-[Design note](design-note.pdf) · [OpenSpec requirements](openspec/specs/verified-releases/spec.md)
+[Design note](design-note.pdf) · [OpenSpec requirements](openspec/specs/)
 
-The supported consumer interface is `Warehouse.reader()`. Each call opens a
-session that pins a release and exposes product counts and sample rows. The
-demo assumes trusted SQL and exclusive warehouse file ownership.
+[Operations and recovery](OPERATIONS.md)
