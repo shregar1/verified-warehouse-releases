@@ -1,0 +1,2 @@
+Keep local service and session credentials. Verify external identities with a pinned issuer key and local grants. Use Lattice's P-256 envelope format inside the existing body budget. Require TLS outside loopback. Use bounded service calls off the event loop. Deny work on policy lookup failure. Store audit metadata without bodies. Keep unrelated agent and upload transports disabled.
+The shared ILayer binds Loguru with context variables for the request URN and current parent. Restore both in finally blocks. Preserve request ID compatibility.

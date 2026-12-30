@@ -16,11 +16,12 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic
 from urllib.error import HTTPError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 
 import duckdb
 
 from configurations.auth import service_tokens
+from configurations.transport import local_tls
 
 DB = "warehouse.duckdb"
 AUTH = DB + ".auth.sqlite3"
@@ -103,10 +104,14 @@ def backup(root, day):
 
 
 def probe(reader, operator):
+    context = local_tls()
+    scheme = "https" if context else "http"
+    opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context)) if context else LOCAL
+
     def get(path, token=None):
         headers = {"Authorization": "Bearer " + token} if token else {}
-        request = Request("http://127.0.0.1:8000" + path, headers=headers)
-        with LOCAL.open(request, timeout=5) as response:
+        request = Request(f"{scheme}://127.0.0.1:8000" + path, headers=headers)
+        with opener.open(request, timeout=5) as response:
             return json.load(response)
 
     if get("/health") != {"status": "ok"}:

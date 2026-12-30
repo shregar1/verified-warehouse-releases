@@ -6,6 +6,7 @@ import uvicorn
 
 from application import create_app
 from configurations.runtime import settings
+from configurations.transport import tls_options
 from orchestrator.warehouse import Warehouse
 from startup import bootstrap, configure_logging
 
@@ -13,6 +14,7 @@ from startup import bootstrap, configure_logging
 def main():
     args, token, operator = settings()
     configure_logging()
+    tls = tls_options(args.host)
     args.db.parent.mkdir(parents=True, exist_ok=True)
     warehouse = Warehouse(args.db, args.scale)
     bootstrap(warehouse)
@@ -23,7 +25,7 @@ def main():
     for stop in (signal.SIGINT, signal.SIGTERM):
         signal.signal(stop, signal.SIG_IGN)
     # workers=1: the warehouse allows one process, whatever WEB_CONCURRENCY says.
-    uvicorn.run(app, host=args.host, port=args.port, workers=1, limit_concurrency=64, access_log=False, proxy_headers=False)
+    uvicorn.run(app, host=args.host, port=args.port, workers=1, limit_concurrency=64, access_log=False, proxy_headers=False, **tls)
 
 
 if __name__ == "__main__":

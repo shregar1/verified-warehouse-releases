@@ -8,6 +8,7 @@ from time import time
 
 from fastapi import HTTPException, Request
 
+from abstractions.abstraction import ILayer
 from dtos.request.accounts import Credentials, NewUser, Username
 from models.identity import Identity
 from repositories.accounts import AccountRepository
@@ -21,8 +22,10 @@ def digest(token):
     return hashlib.sha256(token).digest()
 
 
-class Accounts:
-    def __init__(self, path, blocked_users=frozenset()):
+
+class Accounts(ILayer):
+    def __init__(self, path, blocked_users=frozenset(), stores=None):
+        self.stores = stores
         self.blocked_users = blocked_users
         self.path = path
         self.repository = AccountRepository(path)
@@ -65,6 +68,8 @@ class Accounts:
         actual = self.verifier(credentials.password, salt)
         if not secrets.compare_digest(actual, expected) or row is None or credentials.username in self.blocked_users:
             raise HTTPException(401, "Invalid credentials")
+        if self.stores and self.stores.mongo is not None:
+            self.stores.check(user=credentials.username)
         token = secrets.token_urlsafe(32)
         now = int(time())
         if not self.repository.issue(digest(token.encode()), now, now + SESSION_SECONDS, user_id):
@@ -84,5 +89,8 @@ class Accounts:
         key = request.state.identity.session
         if key is None:
             raise HTTPException(400, "A user session is required")
-        self.repository.revoke(key)
+        if request.state.identity.external_expiry is not None:
+            self.repository.block_token(key, request.state.identity.external_expiry, time())
+        else:
+            self.repository.revoke(key)
         return {"status": "signed out"}

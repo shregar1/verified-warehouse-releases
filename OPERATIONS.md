@@ -182,3 +182,54 @@ Invalid entries abort startup. The named-account quota is 100 authenticated
 requests per rolling minute per account and peer. Service traffic shares the
 existing overall cap of 300 requests per minute. Monitor logs are private and
 can include the authenticated username.
+
+## Extended origin controls
+
+Use separate credentials and databases for each environment. Supply secrets
+through the process environment and owner-readable files outside the checkout.
+Restart after changing settings. Leave integration variables unset for a
+standalone local demo. Run tests from a clean shell without deployment settings.
+
+| Configuration | Behavior |
+| --- | --- |
+| `WAREHOUSE_TLS_CERT`, `WAREHOUSE_TLS_KEY` | PEM chain and matching private key. Required for production mode or a non-loopback listener. Use a certificate with IP SAN 127.0.0.1 for the local supervisor. |
+| `WAREHOUSE_TLS_CA` | Optional CA file for the supervisor and Swagger connection to the HTTPS origin. Otherwise they use system trust. The paired UI itself remains loopback-only HTTP. |
+| `WAREHOUSE_JWT_ISSUER`, `WAREHOUSE_JWT_AUDIENCE`, `WAREHOUSE_JWT_PUBLIC_KEY` | Configure all three together. The last is a PEM public key path. Only RS256 with an RSA key of at least 2048 bits is accepted. |
+| `WAREHOUSE_ECDH_KEY` | P-256 PEM private key path. Requires encrypted JSON for login, user creation and refresh. The default Swagger examples send plaintext and will receive HTTP 400 in this mode. |
+| `WAREHOUSE_REDIS_URL` | Dedicated Redis database for shared minute counters. Use a private Unix socket or verified TLS. The existing rolling admission limits still apply. |
+| `WAREHOUSE_MONGO_URI` | Include a database name. Grant read access to its `blacklist` collection. Use TLS and constrain the service account to the required collection. |
+| `WAREHOUSE_AUDIT_DSN` | Apply [audit.sql](migrations/audit.sql) separately as the schema owner. Grant the worker role schema usage and INSERT on `public.alpha_audit`. Use a private local socket or verified TLS. |
+
+Only configure a trusted issuer authorized to read the entire warehouse.
+External access tokens need `iss`, `aud`, `sub` (an Alpha-format username),
+`jti`, integer `iat` and `exp`, and `token_use` set to `access`. Maximum
+lifetime is eight hours. External roles cannot grant operator access.
+Logout records a digest of issuer and token ID in SQLite until expiry.
+Manage external accounts at the issuer. After restoring an older SQLite
+snapshot, invalidate outstanding external tokens before reopening access.
+
+Distribute the ECDH server public key through a trusted channel. Lattice
+clients send `encrypted` set to true, `algorithm` set to `AES-GCM`, the
+base64 IV and payload, and a base64 DER public key in either
+`client_public_key` or `X-Client-Public-Key`. The wire limit is 8192 bytes.
+Use TLS as well. The envelope alone does not authenticate a caller or
+prevent replay.
+
+MongoDB documents have a `type` of `ip`, `device` or `user`, a string
+`value` (network, device ID or username) and optional BSON date `expires_at`.
+IP ranges use canonical CIDR. Device headers are optional hints. A device
+identifier cannot establish identity. Each lookup supports up to 10,000 active
+matching entries and rejects requests beyond that bound. Changes apply on
+the next lookup. Configured store admission failures return 503. A failed
+completion write after an operation is logged locally and cannot undo the
+operation. Reconcile unmatched starting rows against the local log by URN.
+
+### Request tracing
+
+The server generates the URN, ignoring supplied correlation IDs. The
+`ILayer` base binds Loguru fields for the URN, channel and parent operation.
+Request-scoped context follows FastAPI work and warehouse worker threads.
+Each instrumented step emits `event=starting` and `event=completed` with
+the same parent. Completion records elapsed milliseconds and the outcome,
+including exception types. Inspect the HTTP status for the final result.
+A handled rejection can complete the HTTP middleware normally.

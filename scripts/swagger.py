@@ -14,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
 
+from configurations.transport import local_tls
 from middlewares.access import MAX_BODY
 from middlewares.security import security_headers, validate_transport
 
@@ -76,11 +77,14 @@ if (sessionStorage.getItem('alpha-session')) start(sessionStorage.getItem('alpha
 
 
 def forward(method, path, body, auth):
-    with closing(http.client.HTTPConnection("127.0.0.1", 8000, timeout=120)) as conn:
+    context = local_tls()
+    connection = (http.client.HTTPSConnection("127.0.0.1", 8000, timeout=120, context=context)
+                  if context else http.client.HTTPConnection("127.0.0.1", 8000, timeout=120))
+    with closing(connection) as conn:
         conn.request(method, path, body, {"Authorization": auth, "Content-Type": "application/json"})
         with conn.getresponse() as res:
             headers = {k: v for k, v in res.getheaders()
-                       if k.lower() in {"content-type", "x-request-id", "retry-after"}}
+                       if k.lower() in {"content-type", "x-request-id", "x-transaction-urn", "retry-after"}}
             return Response(res.read(), res.status, headers=headers)
 
 

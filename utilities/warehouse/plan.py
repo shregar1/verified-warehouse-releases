@@ -1,7 +1,14 @@
+from abstractions.abstraction import ILayer
 from constants.warehouse.product import PRODUCTS
 
 
 def dependency_levels():
+    with ILayer.step(__name__, "warehouse.dependency_levels"):
+        levels = list(_levels())
+    yield from levels
+
+
+def _levels():
     """Validate the graph and yield groups that can execute in parallel."""
     remaining = set(PRODUCTS)
     satisfied = set()

@@ -1,13 +1,16 @@
 """Lattice Pi per-request controllers adapted for synchronous FastAPI endpoints."""
 
 import inspect
-from abc import ABC, abstractmethod
+from abc import abstractmethod
 from typing import Any
 
 from fastapi import APIRouter, Depends
 
+from abstractions.abstraction import ILayer
+from utilities.privacy import sanitize
 
-class ControllerLayer(ABC):
+
+class ControllerLayer(ILayer):
     path: str
     name: str
     methods = ("GET",)
@@ -22,7 +25,8 @@ class ControllerLayer(ABC):
         # FastAPI resolves constructor dependencies per request. A synchronous
         # endpoint keeps DuckDB and password hashing off the event loop.
         def endpoint(*, _controller, **kwargs):
-            return _controller.handle(**kwargs)
+            with _controller.step(__name__, f"controller.{cls.name}"):
+                return sanitize(_controller.handle(**kwargs), cls.name)
 
         signature = inspect.signature(cls.handle, eval_str=True)
         params = list(signature.parameters.values())[1:]

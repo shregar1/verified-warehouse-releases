@@ -4,6 +4,7 @@ from threading import Lock
 
 from fastapi import HTTPException
 
+from abstractions.abstraction import ILayer
 from constants.warehouse.product import PRODUCTS
 from dtos.request.refresh import Refresh
 from exceptions.warehouse import ContractError, PublicationError, StaleRelease
@@ -22,7 +23,8 @@ def _rows(rows):
     return [[str(value) if isinstance(value, Decimal) else value for value in row] for row in rows]
 
 
-class ReleaseService:
+
+class ReleaseService(ILayer):
     """One admission lock and build budget for every request to this app."""
 
     def __init__(self, warehouse, clock):
@@ -30,6 +32,7 @@ class ReleaseService:
         self.refreshing = Lock()
         self.builds = Budget(10, clock)
 
+    @ILayer.step(__name__, "releases.reader")
     def reader(self):
         try:
             return self.warehouse.reader()
@@ -37,13 +40,16 @@ class ReleaseService:
             logger.warning("Release unavailable error=%s", type(error).__name__)
             raise HTTPException(503, "Release unavailable") from error
 
+    @ILayer.step(__name__, "releases.health")
     def health(self):
         self.warehouse.active()
         return {"status": "ok"}
 
+    @ILayer.step(__name__, "releases.release")
     def release(self):
         return _release(self.reader().release)
 
+    @ILayer.step(__name__, "releases.products")
     def products(self):
         return {
             name: {"owner": product.owner, "dependencies": product.dependencies, "grain": product.grain}

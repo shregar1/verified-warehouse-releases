@@ -51,6 +51,11 @@ class TraceTests(unittest.TestCase):
                     self.assertIn("VERIFIED ", lines(ok))
                     self.assertIn("PUBLISHED ", lines(ok))
                     self.assertIn("stage=authorize", lines(ok))
+                    for step in ("controller.refresh", "refresh", "build_product", "verify", "warehouse.record"):
+                        self.assertIn(f"stage={step} event=starting", lines(ok))
+                        self.assertIn(f"stage={step} outcome=ok event=completed", lines(ok))
+                    self.assertIn("stage=verify outcome=ContractError event=completed", lines(error))
+                    self.assertIn("stage=repository.accounts.credentials event=starting parent=accounts.login", lines(bad))
                     self.assertNotIn(secret, "\n".join(log.output))
             finally:
                 w.close()

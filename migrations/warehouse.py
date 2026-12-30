@@ -2,7 +2,10 @@
 
 from uuid import uuid4
 
+from abstractions.abstraction import ILayer
 
+
+@ILayer.step(__name__, "migrations.initialize")
 def initialize(connection, scale):
     connection.execute("""
         CREATE TABLE IF NOT EXISTS source_snapshot (id VARCHAR PRIMARY KEY, scale DOUBLE);

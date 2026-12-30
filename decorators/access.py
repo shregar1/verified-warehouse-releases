@@ -4,6 +4,8 @@ from enum import Enum
 
 from starlette.routing import compile_path
 
+from abstractions.abstraction import ILayer
+
 
 class Role(Enum):
     PUBLIC = "public"
@@ -19,7 +21,8 @@ def access(role: Role):
     return declare
 
 
-class RoutePolicy:
+class RoutePolicy(ILayer):
+    @ILayer.step(__name__, "policy.register")
     def __init__(self, controllers):
         self.rules = []
         self.roles = {}
@@ -35,6 +38,7 @@ class RoutePolicy:
                 self.roles[key] = role
                 self.rules.append((method, pattern, role))
 
+    @ILayer.step(__name__, "policy.required")
     def required(self, method, path):
         for verb, pattern, role in self.rules:
             if method == verb and pattern.fullmatch(path):

@@ -15,6 +15,7 @@ from weakref import WeakKeyDictionary
 
 import duckdb
 
+from abstractions.abstraction import ILayer
 from constants.warehouse.product import PRODUCTS
 from exceptions.warehouse import PublicationError, StaleRelease
 from migrations.warehouse import initialize
@@ -29,7 +30,8 @@ from utilities.warehouse.plan import dependency_levels
 logger = logging.getLogger("warehouse")
 
 
-class Warehouse:
+
+class Warehouse(ILayer):
     def __init__(self, path, scale):
         if not isfinite(scale) or scale <= 0:
             raise ValueError("TPC-H scale must be finite and positive")

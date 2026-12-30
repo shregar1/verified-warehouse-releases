@@ -1,9 +1,11 @@
 import logging
 
+from abstractions.abstraction import ILayer, configure_layer_logging
 from utilities.tracing import RequestFilter
 
 
 def configure_logging():
+    configure_layer_logging()
     # Uvicorn would otherwise log a second traceback containing arbitrary exception text.
     def redact_exception(record):
         if record.exc_info:
@@ -17,10 +19,11 @@ def configure_logging():
     logging.basicConfig(
         level=logging.INFO,
         handlers=[handler],
-        format="%(asctime)s %(levelname)s %(name)s request_id=%(request_id)s %(message)s",
+        format="%(asctime)s %(levelname)s %(name)s request_id=%(request_id)s urn=%(urn)s %(message)s",
     )
 
 
+@ILayer.step(__name__, "startup.bootstrap")
 def bootstrap(warehouse):
     if warehouse.active().id is None:
         warehouse.prune()  # or a first build that dies on every start fills the disk

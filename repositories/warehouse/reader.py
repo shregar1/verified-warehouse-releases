@@ -1,11 +1,13 @@
 import logging
 
+from abstractions.abstraction import ILayer
 from utilities.tracing import stage
 
 logger = logging.getLogger("warehouse")
 
 
-class Reader:
+
+class Reader(ILayer):
     def __init__(self, warehouse, release):
         self.warehouse = warehouse
         self.release = release

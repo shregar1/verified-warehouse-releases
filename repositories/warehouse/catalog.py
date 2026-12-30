@@ -3,9 +3,11 @@
 import json
 from types import MappingProxyType
 
+from abstractions.abstraction import ILayer
 from models.release import Release
 
 
+@ILayer.step(__name__, "warehouse.active")
 def active(connection):
     release_id, manifest = connection.execute("""
         SELECT a.id, r.artifacts FROM active_release a
@@ -14,6 +16,7 @@ def active(connection):
     return Release(release_id, MappingProxyType(json.loads(manifest) if manifest else {}))
 
 
+@ILayer.step(__name__, "warehouse.record")
 def record(connection, artifact, name, source, contract, inputs, checks):
     connection.execute(
         "INSERT INTO verified_artifact VALUES (?, ?, ?, ?, ?, ?)",
@@ -21,15 +24,18 @@ def record(connection, artifact, name, source, contract, inputs, checks):
     )
 
 
+@ILayer.step(__name__, "warehouse.current_id")
 def current_id(connection):
     return connection.execute("SELECT id FROM active_release WHERE slot = 1").fetchone()[0]
 
 
+@ILayer.step(__name__, "warehouse.publish")
 def publish(connection, release_id, manifest):
     connection.execute("INSERT INTO release VALUES (?, ?)", [release_id, json.dumps(manifest)])
     connection.execute("UPDATE active_release SET id = ? WHERE slot = 1", [release_id])
 
 
+@ILayer.step(__name__, "warehouse.artifact_catalog")
 def artifact_catalog(connection, manifest):
     rows = connection.execute(
         """
@@ -44,6 +50,7 @@ def artifact_catalog(connection, manifest):
     return {row[0]: row[1:] for row in rows}
 
 
+@ILayer.step(__name__, "warehouse.artifact_tables")
 def artifact_tables(connection):
     return [
         table
@@ -55,6 +62,7 @@ def artifact_tables(connection):
     ]
 
 
+@ILayer.step(__name__, "warehouse.retire")
 def retire(connection, unreachable, active):
     for table in unreachable:
         connection.execute(f"DROP TABLE {table}")

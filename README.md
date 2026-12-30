@@ -4,6 +4,10 @@ Two squads build Sales and Fulfillment products concurrently over a shared
 TPC-H model. Readers pin a verified release, and a publication race demonstrates
 why a candidate can pass its contract and still be stale.
 
+See [extended security settings](OPERATIONS.md#extended-origin-controls)
+for TLS, signed reader tokens, encrypted requests, distributed quotas,
+blocklists and audit logging.
+
 ## Application layout
 
 Alpha follows the Lattice Pi package layout. `main.py` loads configuration,
@@ -204,7 +208,10 @@ written.
   overtakes fails, and a candidate is refused publication. Freed space is
   reused, and the file may not shrink.
 - **Events.** Builds, publications, and prunes go to the `warehouse` logger.
-  Configure `logging` to see them.
+  The service binds a request URN in [ILayer](abstractions/abstraction.py).
+  Nested calls and worker threads inherit it. Search the private service log
+  for the value of `X-Transaction-URN` or `X-Request-ID` to see parent steps,
+  start and completion events, elapsed time and error types.
 - **Failures.** When anything stops a commit or a rollback, Ctrl-C included, the
   process exits with status 70 and the next start recovers, so run a long-lived
   coordinator under something that restarts it. End the process after any other

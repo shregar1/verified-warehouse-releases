@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 
+from abstractions.abstraction import ILayer
 from decorators.access import Role
 from middlewares.security import security_headers, validate_transport
 from models.identity import Identity
@@ -23,8 +24,10 @@ MAX_BODY = 8192
 NO_STORE = {"Cache-Control": "no-store"}
 
 
-class Access:
-    def __init__(self, app, accounts, tokens, clock, routes, policy):
+class Access(ILayer):
+    def __init__(self, app, accounts, tokens, clock, routes, policy, credentials, stores):
+        self.credentials = credentials
+        self.stores = stores
         self.routes = routes
         self.policy = policy
         self.app = app
@@ -41,6 +44,19 @@ class Access:
         if not self.policy.permits(peer):
             raise HTTPException(403, "Access denied")
         role = self.routes.required(scope["method"], scope["path"])
+        if self.stores.redis is not None:
+            if role is Role.PUBLIC:
+                login = scope["method"] == "POST"
+                await run_in_threadpool(
+                    self.stores.charge, "login" if login else "public", 10 if login else 120
+                )
+            else:
+                await run_in_threadpool(self.stores.charge, "peer:" + peer, 360)
+        if self.stores.mongo is not None:
+            subjects = {"ip": peer}
+            if "x-device-id" in headers:
+                subjects["device"] = headers["x-device-id"]
+            await run_in_threadpool(self.stores.check, **subjects)
         if role is Role.PUBLIC:
             return (self.login if scope["method"] == "POST" else self.public).take()
 
@@ -57,6 +73,9 @@ class Access:
             elif len(token) == 43:
                 self.lookups.take()
                 identity = await run_in_threadpool(self.accounts.identify, token)
+            elif self.credentials.public_key and len(token) <= 8192 and token.count(b".") == 2:
+                self.lookups.take()
+                identity = await run_in_threadpool(self.credentials.identify, token, self.accounts.repository)
         if not identity:
             self.invalid.take()
             raise HTTPException(
@@ -66,6 +85,13 @@ class Access:
         if identity.username in self.policy.blocked_users:
             raise HTTPException(403, "Access denied")
         scope["state"]["identity"] = identity
+        if self.stores.redis is not None:
+            await run_in_threadpool(self.stores.charge, "authenticated", 300)
+        if identity.username:
+            if self.stores.mongo is not None:
+                await run_in_threadpool(self.stores.check, user=identity.username)
+            if self.stores.redis is not None:
+                await run_in_threadpool(self.stores.charge, "user:" + identity.username, 100)
         if role is Role.OPERATOR and identity.role != "operator":
             raise HTTPException(403, "Operator access required")
 
@@ -89,10 +115,12 @@ class Access:
                 headers.update(security_headers(scope))
                 headers["X-Response-Time"] = f"{(monotonic() - started) * 1000:.1f}ms"
                 headers["X-Request-ID"] = rid
+                headers["X-Transaction-URN"] = rid
             await send(message)
 
         try:
-            await self.dispatch(scope, receive, private)
+            with self.step(__name__, "http.request"):
+                await self.dispatch(scope, receive, private)
         except Exception as error:
             logger.error("request failed error=%s", type(error).__name__)
             status = status or 500
@@ -119,6 +147,20 @@ class Access:
                         else "-"
                     )
                 identity = scope["state"].get("identity")
+                if scope["state"].get("audit_started"):
+                    try:
+                        await run_in_threadpool(
+                            self.stores.audit,
+                            rid,
+                            "completed",
+                            scope["method"],
+                            route,
+                            identity,
+                            status,
+                            started,
+                        )
+                    except HTTPException:
+                        logger.error("audit completion failed urn=%s", rid)
                 logger.info(
                     "actor=%s role=%s method=%s route=%s status=%s elapsed_ms=%.1f",
                     (identity.username or "service") if identity else "anonymous",
@@ -134,7 +176,11 @@ class Access:
     async def dispatch(self, scope, receive, private):
         headers = Headers(scope=scope)
         try:
-            validate_transport(scope, headers, MAX_BODY)
+            with self.step(__name__, "request.transport"):
+                validate_transport(scope, headers, MAX_BODY)
+            if self.stores.audit_dsn:
+                await run_in_threadpool(self.stores.audit, self.urn, "starting", scope["method"], "-")
+                scope["state"]["audit_started"] = True
             with stage(logger, "authorize"):
                 await self.authorize(scope, headers)
         except HTTPException as error:
@@ -161,5 +207,39 @@ class Access:
                 raise HTTPException(413, "Request too large", headers={"Connection": "close"})
             return message
 
+        source = bounded_receive
+        if (
+            self.credentials.private_key
+            and scope["method"] == "POST"
+            and scope["path"] in ("/auth/users", "/auth/login", "/refresh")
+        ):
+            try:
+                raw = bytearray()
+                while True:
+                    part = await bounded_receive()
+                    if part["type"] == "http.disconnect":
+                        return
+                    raw.extend(part.get("body", b""))
+                    if not part.get("more_body"):
+                        break
+                plain = await run_in_threadpool(self.credentials.decrypt, raw, headers)
+            except HTTPException as error:
+                return await JSONResponse(
+                    {"detail": error.detail}, error.status_code, headers={"Connection": "close"}
+                )(scope, receive, private)
+            scope["headers"] = list(scope["headers"])
+            modified = MutableHeaders(scope=scope)
+            del modified["transfer-encoding"]
+            modified["content-length"] = str(len(plain))
+            modified["content-type"] = "application/json"
+            sent = False
+
+            async def source():
+                nonlocal sent
+                if sent:
+                    return await receive()
+                sent = True
+                return {"type": "http.request", "body": plain, "more_body": False}
+
         with stage(logging.getLogger("server"), "api"):
-            await self.app(scope, bounded_receive, private)
+            await self.app(scope, source, private)

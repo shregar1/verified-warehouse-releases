@@ -1,5 +1,8 @@
 """Shared HTTP safeguards for the API and paired Swagger client."""
 
+import re
+from urllib.parse import unquote_plus
+
 from fastapi import HTTPException
 
 SECURITY = {
@@ -21,10 +24,19 @@ def validate_transport(scope, headers, limit):
         raise HTTPException(400, "Invalid path")
     if any(h in headers for h in ("x-agent", "x-agent-key", "x-mcp-key")):
         raise HTTPException(403, "Agent access disabled")
+    query = unquote_plus(scope.get("query_string", b"").decode("latin1"))
+    if re.search(
+        r"<script|javascript:|onload=|onerror=|<iframe|<img|union\s+select|(?:drop|alter)\s+table|delete\s+from|--|/\*",
+        query,
+        re.I,
+    ):
+        raise HTTPException(422, "Invalid query")
     lengths = headers.getlist("content-length")
     encodings = [value.strip().lower() for value in headers.getlist("transfer-encoding")]
     if encodings and (lengths or encodings != ["chunked"]):
         raise HTTPException(400, "Invalid request framing")
+    if len(headers.getlist("x-device-id")) > 1 or len(headers.get("x-device-id", "")) > 128:
+        raise HTTPException(400, "Invalid device header")
     if lengths:
         value = lengths[0]
         if len(lengths) != 1 or not value.isascii() or not value.isdigit():

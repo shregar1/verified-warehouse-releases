@@ -40,7 +40,7 @@ offline backups and server logs to trusted operators. See the
 ## Verification
 
 ```sh
-uv run --locked python -m unittest -v test_access test_server
+uv run --locked python -m unittest -v tests.test_access tests.test_server tests.test_extended_security
 make adversarial
 ```
 
@@ -63,10 +63,20 @@ The active FastAPI chain uses the following controls. Tests in
 | Quotas and concurrency | Global rolling budgets, named-user and peer limits, limited password hashing, one refresh at a time, one coordinator with bounded connections. |
 | Health and monitoring | Minimal public health and private supervised readiness and backup checks. No public metrics or administration route. |
 
-The single local coordinator uses in-process limits and local policy, SQLite
-session digests and private file logs. This deployment has no external JWT
-issuer, Redis, MongoDB blacklist refresh, PostgreSQL audit sink, MCP agents,
-upload processing, encrypted request envelope support, or WebSocket endpoints.
-Local Swagger uses plain HTTP on loopback. Those Lattice Pi integrations
-are outside the local warehouse. TLS and ingress controls require a separately
-configured deployment. The local tests do not certify an external perimeter.
+## Extended origin controls
+
+The server can also verify external reader JWTs and decrypt Lattice-compatible
+request envelopes. Optional Redis quotas and MongoDB blocks run alongside the
+in-process limits and local policy. A PostgreSQL sink records request admission
+and completion. The [configuration guide](OPERATIONS.md#extended-origin-controls)
+describes the trust inputs, role restrictions and failure modes.
+
+Controller responses omit secret fields and redact common payment card, SSN,
+private key and token patterns. The login response allows only its three
+contract fields. These checks are heuristic. Sample data still requires access
+controls. Username constraints, declared product names and parameterized
+database queries limit accepted inputs. Passwords are opaque to query filters.
+
+The local deployment can run without external services. Agent access, uploads,
+tenant management and WebSockets are outside Alpha's API. No external edge
+settings are provisioned by starting the coordinator.

@@ -3,8 +3,14 @@ name = "verified-warehouse"
 version = "0.1.0"
 requires-python = ">=3.11,<3.15"
 dependencies = [
+    "cryptography>=46",
     "duckdb==1.4.5",
     "fastapi>=0.168.5",
+    "loguru>=0.8.0",
+    "psycopg[binary]>=3.2",
+    "pyjwt[crypto]>=2.10",
+    "pymongo>=4.10",
+    "redis>=6.4",
     "uvicorn>=0.58.0",
 ]
 

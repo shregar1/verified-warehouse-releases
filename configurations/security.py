@@ -5,15 +5,18 @@ import re
 from dataclasses import dataclass
 from ipaddress import ip_address, ip_network
 
+from abstractions.abstraction import ILayer
+
 
 @dataclass(frozen=True)
-class SecurityPolicy:
+class SecurityPolicy(ILayer):
     allowed: tuple = ()
     denied: tuple = ()
     blocked_users: frozenset[str] = frozenset()
     production: bool = False
 
     @classmethod
+    @ILayer.step(__name__, "configuration.security")
     def from_env(cls):
         def entries(name):
             raw = os.environ.get("WAREHOUSE_" + name)

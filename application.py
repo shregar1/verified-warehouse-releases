@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from abstractions.abstraction import ILayer
 from configurations.auth import service_tokens
 from configurations.security import SecurityPolicy
 from controllers.api.v1 import CONTROLLERS
@@ -12,17 +13,26 @@ from decorators.access import Role, RoutePolicy
 from factories.services import Services
 from middlewares.access import Access
 from middlewares.security import security_headers
+from repositories.security import SecurityStores
+from services.credentials import CredentialsPolicy
 
 
+@ILayer.step(__name__, "application.create")
 def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic, policy=None):
     tokens = service_tokens(token, operator_token)
     policy = policy or SecurityPolicy.from_env()
     routes = RoutePolicy(CONTROLLERS)
-    services = Services.build(warehouse, clock, policy.blocked_users)
+
+    credentials = CredentialsPolicy()
+    stores = SecurityStores()
+    services = Services.build(warehouse, clock, policy.blocked_users, stores)
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
+        try:
+            yield
+        finally:
+            stores.close()
         # Uvicorn drains requests before graceful shutdown and skips this on forced exit.
         # Interpreter teardown alone can leave a WAL behind on Python 3.11.
         warehouse.checkpoint()
@@ -34,7 +44,14 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic, p
     )
     app.state.services = services
     app.add_middleware(
-        Access, accounts=services.accounts, tokens=tokens, clock=clock, routes=routes, policy=policy
+        Access,
+        credentials=credentials,
+        stores=stores,
+        accounts=services.accounts,
+        tokens=tokens,
+        clock=clock,
+        routes=routes,
+        policy=policy,
     )
 
     @app.exception_handler(RequestValidationError)
@@ -47,7 +64,11 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic, p
         return JSONResponse(
             {"detail": "Internal server error"},
             500,
-            headers={**security_headers(request.scope), "X-Request-ID": request.state.request_id},
+            headers={
+                **security_headers(request.scope),
+                "X-Request-ID": request.state.request_id,
+                "X-Transaction-URN": request.state.request_id,
+            },
         )
 
     for controller in CONTROLLERS:
