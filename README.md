@@ -85,6 +85,39 @@ For a faster run on a smaller dataset, use a separate database at scale factor 0
 uv run --locked python -m scripts.demo --db .demo/quickstart.duckdb --scale 0.01
 ```
 
+## Assignment scope and additional features
+
+The brief asks squads to build in parallel while readers see correct results. It specifies the
+eight TPC-H tables and leaves product design and publication to us. Of the 24 logical entries
+in the diagrams below, 16 support that workflow and eight support additional API features.
+
+### What the assignment requires and how Alpha meets it
+
+| Requirement | Alpha's design | Why it matters |
+| --- | --- | --- |
+| Generate TPC-H locally at scale factor 1 | DuckDB creates all eight source tables. `source_snapshot` records the dataset identity and scale. | Every squad builds and verifies against the same input snapshot. |
+| Share a model across squads | `line_financials` calculates net value and delivery timing for each order line. | Sales and Fulfillment use the same definitions. A change to either calculation invalidates downstream results. |
+| Build independent products in parallel | `daily_region_sales` and `daily_shipmode_performance` run concurrently once their shared input is ready. | Neither squad has to wait for the other to finish. |
+| Combine products owned by different squads | `monthly_commercial_summary` combines booked revenue by order month with fulfillment metrics by ship month. | Reporting depends on both squads and must use compatible versions of their outputs. |
+| Verify results before publication | `verified_artifact` records the source, contract, exact input versions and check results for each output. | The coordinator can reject a result that passed its checks against inputs that have since changed. |
+| Keep reads consistent during rebuilds | `release` lists the versions that belong together. `active_release` selects the current list in one transaction. | New readers see a complete release. Existing readers can finish on the version they opened. |
+
+### What we added for the API
+
+The one-command demo runs entirely in DuckDB. It creates `refresh_replay` but leaves it empty.
+The HTTP server adds local accounts in SQLite. PostgreSQL, MongoDB and Redis are optional.
+
+| Additional storage | Why we added it |
+| --- | --- |
+| DuckDB `refresh_replay` | If a response is lost after publication, an operator can retry the same request with the same idempotency key without triggering another rebuild. |
+| SQLite `user_type_lk` | Define reader and operator roles once so the API can distinguish viewing data from publishing a refresh. |
+| SQLite `users` | Give each local user an individual account linked to a role. |
+| SQLite `sessions` | Track active logins so users can sign out and sessions can expire. |
+| SQLite `revoked` | Remember revoked external tokens across restarts until they expire. |
+| PostgreSQL `public.alpha_audit` | Keep an audit trail of API activity separate from warehouse data. |
+| MongoDB `blacklist` | Share access blocks across API instances so each enforces the same restrictions. |
+| Redis quota counters | Share rate limits across API instances so switching instances does not reset a caller's allowance. |
+
 ## Database canvas
 
 Alpha's combined model links five feature canvases in Rela. The 24 logical tables have 243 columns
