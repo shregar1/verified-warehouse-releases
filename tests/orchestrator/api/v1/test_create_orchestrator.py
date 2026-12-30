@@ -5,9 +5,10 @@ from dtos.orchestrator.accounts import CreateInput
 from dtos.response.payloads import User
 from dtos.service.accounts import AccountProfile, Register
 from orchestrator.api.v1.accounts import CreateOrchestrator
+from tests.orchestrator.api.v1.abstraction import IV1OrchestratorTest
 
 
-class CreateOrchestratorTests(TestCase):
+class CreateOrchestratorTests(IV1OrchestratorTest, TestCase):
     def test_create_command_and_response(self):
         service = Mock()
         command = Register(

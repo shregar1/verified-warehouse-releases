@@ -5,15 +5,16 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import patch
 
-from application import create_app
-from demo import REPORT
+from app import Application
 from exceptions.warehouse import PublicationError
-from orchestrator.warehouse import Warehouse
 from repositories.warehouse.catalog import ReleaseRepository
 from scripts.client import ReferenceClient
+from scripts.demo import REPORT
+from services.warehouse import Warehouse
+from tests.services.abstraction import IServiceTest
 
 
-class ReplayTests(unittest.TestCase):
+class ReplayTests(IServiceTest, unittest.TestCase):
     def setUp(self):
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
@@ -24,7 +25,7 @@ class ReplayTests(unittest.TestCase):
     def open_app(self):
         self.warehouse = Warehouse(self.path, 0.01)
         self.client = ReferenceClient(
-            create_app(self.warehouse, "reader", "operator"),
+            Application(self.warehouse, "reader", "operator"),
             headers={"Authorization": "Bearer operator"},
         )
 

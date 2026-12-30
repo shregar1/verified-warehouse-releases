@@ -1,10 +1,11 @@
 from types import SimpleNamespace
 from unittest import TestCase
 
+from tests.utilities.warehouse.abstraction import IWarehouseUtilityTest
 from utilities.warehouse.plan import dependency_levels
 
 
-class DependencyLevelsTests(TestCase):
+class DependencyLevelsTests(IWarehouseUtilityTest, TestCase):
     def test_cycle_fails_before_any_level_is_returned(self):
         graph = {
             "independent": SimpleNamespace(dependencies=()),

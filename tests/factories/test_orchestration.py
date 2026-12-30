@@ -3,17 +3,18 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock
 
-from application import create_app
+from app import Application
 from controllers.api.v1 import CONTROLLERS
 from dependencies.services import releases
 from factories.orchestrator import OrchestratorFactory
 from scripts.client import ReferenceClient as TestClient
+from tests.factories.abstraction import IFactoryTest
 
 
-class OrchestrationTests(TestCase):
+class OrchestrationTests(IFactoryTest, TestCase):
     def test_each_route_has_a_fresh_orchestrator_and_shared_service(self):
         root = Path(self.enterContext(TemporaryDirectory()))
-        app = create_app(Mock(path=str(root / "test")), "read")
+        app = Application(Mock(path=str(root / "test")), "read")
         services = app.state.services
         self.assertEqual(set(OrchestratorFactory.registry), {c.name for c in CONTROLLERS})
         for controller in CONTROLLERS:

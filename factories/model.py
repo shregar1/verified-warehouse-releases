@@ -1,14 +1,14 @@
 from types import MappingProxyType
 
-from abstractions.abstraction import ILayer
 from constants.model import Model
+from factories.abstraction import IFactory
 from models.identity import Identity
 from models.product import Product
 from models.record import Record
 from models.release import Candidate, Release
 
 
-class ModelFactory(ILayer):
+class ModelFactory(IFactory):
     registry = MappingProxyType(
         {
             Model.IDENTITY: Identity,

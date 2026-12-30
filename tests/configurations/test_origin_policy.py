@@ -6,24 +6,25 @@ from unittest.mock import Mock, patch
 from fastapi import HTTPException
 from starlette.datastructures import Headers
 
-from application import create_app
+from app import Application
 from configurations.security import SecurityPolicy
 from controllers.api.v1 import CONTROLLERS
 from decorators.access import Role, RoutePolicy
 from exceptions.app import RateLimited
 from middlewares.security import validate_transport
 from scripts.client import ReferenceClient as TestClient
+from tests.configurations.abstraction import IConfigurationTest
 from utilities.budget import PrincipalBudget
 
 
-class OriginPolicyTests(unittest.TestCase):
+class OriginPolicyTests(IConfigurationTest, unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         self.owner = Mock(path=str(root / "db"))
         self.admin = {"Authorization": "Bearer operator"}
 
     def client(self, policy=None, url="http://testserver"):
-        app = create_app(self.owner, "reader", "operator", policy=policy)
+        app = Application(self.owner, "reader", "operator", policy=policy)
         return self.enterContext(
             TestClient(app, base_url=url, client=("127.0.0.1", 5000), raise_server_exceptions=False)
         )

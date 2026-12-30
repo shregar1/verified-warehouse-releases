@@ -1,8 +1,8 @@
 from types import MappingProxyType
 
-from abstractions.abstraction import ILayer
 from abstractions.dependency import constructor_dependencies, resolve_dependency
 from constants.model import Model
+from factories.abstraction import IFactory
 from factories.model import ModelFactory
 from repositories.accounts import AccountRepository
 from repositories.record import RecordRepository
@@ -10,7 +10,7 @@ from repositories.warehouse.catalog import CandidateRepository, ReleaseRepositor
 from repositories.warehouse.product import ProductRepository
 
 
-class RepositoryFactory(ILayer):
+class RepositoryFactory(IFactory):
     registry = MappingProxyType(
         {
             Model.IDENTITY: AccountRepository,

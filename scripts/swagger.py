@@ -5,11 +5,11 @@ import logging
 import secrets
 import socket
 import threading
+import uvicorn
 from contextlib import closing
 from pathlib import Path
 from time import monotonic
 
-import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
@@ -167,7 +167,7 @@ def create_ui(operator, host, code, clock=monotonic, *, fingerprint=None):
             raw = request.scope["raw_path"].decode("ascii")
             response = await run_in_threadpool(forward, request.method, raw, bytes(body), auth, context_headers)
             status = response.status_code
-            logger.info("request_id=%s", response.headers.get("x-request-id", "-"))
+            logger.info("urn=%s", response.headers.get("x-transaction-urn", "-"))
             return response
         except (OSError, http.client.HTTPException) as error:
             logger.error("Local API unavailable error=%s", type(error).__name__)

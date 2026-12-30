@@ -8,9 +8,10 @@ from controllers.api.v1.releases import RefreshController
 from dtos.orchestrator.releases import RefreshInput, RefreshResult
 from dtos.request.refresh import Refresh
 from dtos.response.payloads import Release
+from tests.controllers.api.v1.abstraction import IV1ControllerTest
 
 
-class RefreshControllerTests(TestCase):
+class RefreshControllerTests(IV1ControllerTest, TestCase):
     def test_header_is_transport_only(self):
         flow = Mock()
         release = Release(id="r1", artifacts={"monthly": "v1"})

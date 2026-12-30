@@ -1,7 +1,7 @@
 from types import MappingProxyType
 
-from abstractions.abstraction import ILayer
 from dependencies.services import accounts, releases
+from factories.abstraction import IFactory
 from orchestrator.api.v1.accounts import (
     CreateOrchestrator,
     IdentityOrchestrator,
@@ -18,7 +18,7 @@ from orchestrator.api.v1.releases import (
 )
 
 
-class OrchestratorFactory(ILayer):
+class OrchestratorFactory(IFactory):
     registry = MappingProxyType(
         {
             "create": (CreateOrchestrator, accounts),
@@ -35,7 +35,7 @@ class OrchestratorFactory(ILayer):
     )
 
     @classmethod
-    @ILayer.step(__name__, "orchestrator.get_instance")
+    @IFactory.step(__name__, "orchestrator.get_instance")
     def get_instance(cls, key, service):
         orchestrator, _ = cls.registry[key]
         return orchestrator(service)

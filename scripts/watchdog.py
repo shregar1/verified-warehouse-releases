@@ -1,5 +1,4 @@
 """Independent check. Schedule every minute with a missed-heartbeat monitor."""
-
 import json
 import os
 import sys
@@ -8,8 +7,10 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from scripts.abstraction import IScript
 
-class NoRedirect(HTTPRedirectHandler):
+
+class NoRedirect(HTTPRedirectHandler, IScript):
     def redirect_request(self, *args, **kwargs):
         return None
 

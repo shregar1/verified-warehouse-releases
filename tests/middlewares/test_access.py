@@ -6,18 +6,19 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from application import create_app
+from app import Application
 from exceptions.warehouse import ContractError, PublicationError
 from middlewares.access import MAX_BODY
 from scripts.client import ReferenceClient as TestClient
 from services.accounts import SESSION_SECONDS
+from tests.middlewares.abstraction import IMiddlewareTest
 
 
 def bearer(token):
     return {"Authorization": f"Bearer {token}"}
 
 
-class AccessTests(unittest.TestCase):
+class AccessTests(IMiddlewareTest, unittest.TestCase):
     def setUp(self):
         folder = self.enterContext(TemporaryDirectory())
         self.warehouse = Mock(path=str(Path(folder) / "db"))
@@ -27,7 +28,7 @@ class AccessTests(unittest.TestCase):
         self.user = {"username": "test.user", "password": "local test only!"}
 
     def start(self):
-        return self.enterContext(TestClient(create_app(self.warehouse, "read", "operator", clock=self.clock),
+        return self.enterContext(TestClient(Application(self.warehouse, "read", "operator", clock=self.clock),
                                             raise_server_exceptions=False))
 
     def login(self, client):
@@ -39,7 +40,7 @@ class AccessTests(unittest.TestCase):
     def test_fail_closed_and_separate_roles(self):
         for token in (None, " ", " operator "):
             with self.assertRaises(ValueError):
-                create_app(self.warehouse, token, "operator")
+                Application(self.warehouse, token, "operator")
         for method, url in [("POST", "/refresh"), ("POST", "/auth/users"), ("DELETE", "/auth/users/user")]:
             self.assertEqual(self.client.request(method, url).status_code, 401)
             self.assertEqual(self.client.request(method, url, headers=bearer("read")).status_code, 403)

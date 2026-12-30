@@ -5,9 +5,10 @@ from dtos.repository.accounts import InsertUser
 from dtos.service.accounts import DeleteAccount, Register
 from exceptions.app import SelfRemoval
 from services.accounts import Accounts
+from tests.services.abstraction import IServiceTest
 
 
-class AccountsTests(TestCase):
+class AccountsTests(IServiceTest, TestCase):
     def test_password_stops_at_service_boundary(self):
         repo = Mock()
         service = Accounts("unused", repository=repo)

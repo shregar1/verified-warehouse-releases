@@ -1,3 +1,4 @@
+import models
 from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from inspect import isclass
@@ -8,10 +9,9 @@ from threading import Barrier
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-import models
 from abstractions.abstraction import request_id
 from abstractions.dependency import in_request
-from application import create_app
+from app import Application
 from constants.model import Model
 from constants.warehouse.product import PRODUCTS
 from dependencies.model import ModelDependency
@@ -19,16 +19,17 @@ from dependencies.repository import RepositoryDependency
 from factories.model import ModelFactory
 from factories.repository import RepositoryFactory
 from models.product import Product
-from orchestrator.warehouse import Warehouse
 from scripts.client import ReferenceClient as TestClient
+from services.warehouse import Warehouse
+from tests.dependencies.abstraction import IDependencyTest
 
 
-class RepositoryDependencies(TestCase):
+class RepositoryDependencies(IDependencyTest, TestCase):
     def test_all_domain_models_have_dedicated_repositories(self):
         discovered = set()
         for module in walk_packages(models.__path__, models.__name__ + "."):
             for value in vars(import_module(module.name)).values():
-                if isclass(value) and value.__module__ == module.name:
+                if isclass(value) and value.__module__ == module.name and value is not models.IModel:
                     discovered.add(value)
         self.assertEqual(discovered, set(ModelFactory.registry.values()))
         self.assertEqual(set(Model), set(ModelFactory.registry))
@@ -53,7 +54,7 @@ class RepositoryDependencies(TestCase):
         self.assertIs(type(release), overrides[Model.RELEASE])
         self.assertEqual(warehouse.active(), release)
 
-        app = create_app(warehouse, "reader-token")
+        app = Application(warehouse, "reader-token")
         services = app.state.services
         self.assertIs(services.releases.product_repository, warehouse.product_repository)
         accounts = services.accounts.repository
@@ -90,7 +91,7 @@ class RepositoryDependencies(TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         warehouse = Warehouse(root / "warehouse.db", 0.01)
         self.addCleanup(warehouse.close)
-        app = create_app(warehouse, "read")
+        app = Application(warehouse, "read")
         service = app.state.services.releases
         barrier = Barrier(2)
         observed = {}
@@ -124,7 +125,7 @@ class RepositoryDependencies(TestCase):
         root = Path(self.enterContext(TemporaryDirectory()))
         warehouse = Warehouse(root / "warehouse.db", 0.01)
         self.addCleanup(warehouse.close)
-        app = create_app(warehouse, "read", "operate")
+        app = Application(warehouse, "read", "operate")
         seen = []
         original = warehouse._build_product
 

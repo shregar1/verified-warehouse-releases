@@ -1,14 +1,14 @@
 import logging
 
-from abstractions.abstraction import ILayer
 from migrations.records import BUSINESS
+from repositories.warehouse.abstraction import IWarehouseRepository
 from utilities.tracing import stage
 
 logger = logging.getLogger("warehouse")
 
 
 
-class Reader(ILayer):
+class Reader(IWarehouseRepository):
     def __init__(self, warehouse, release):
         self.warehouse = warehouse
         self.release = release

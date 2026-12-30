@@ -1,5 +1,4 @@
 """Optional distributed controls. Keep all external I/O off the ASGI loop."""
-
 import logging
 import os
 from contextlib import contextmanager
@@ -8,10 +7,10 @@ from hashlib import sha256
 from ipaddress import ip_address, ip_network
 from time import monotonic
 
-from abstractions.abstraction import ILayer
 from constants.model import Model
 from dependencies.repository import RepositoryBinding
 from exceptions import app
+from repositories.abstraction import IRepository
 from repositories.record import RecordRepository
 
 log = logging.getLogger("security")
@@ -35,10 +34,10 @@ def setting(name):
     return value
 
 
-class SecurityStores(ILayer):
+class SecurityStores(IRepository):
     redis = mongo = None
 
-    @ILayer.step(__name__, "security.configure")
+    @IRepository.step(__name__, "security.configure")
     def __init__(self, *, records: RecordRepository | None = None, repository_factory=None):
         self._records = records
         self._binding = RepositoryBinding(Model.RECORD, repository_factory)
@@ -64,7 +63,7 @@ class SecurityStores(ILayer):
             if client is not None:
                 client.close()
 
-    @ILayer.step(__name__, "security.quota")
+    @IRepository.step(__name__, "security.quota")
     def charge(self, subject, limit):
         with available():
             key = "alpha:quota:" + sha256(subject.encode()).hexdigest()
@@ -97,7 +96,7 @@ class SecurityStores(ILayer):
             if count > limit:
                 raise app.RateLimited(retry_after=max(ttl, 1))
 
-    @ILayer.step(__name__, "security.blocklist")
+    @IRepository.step(__name__, "security.blocklist")
     def check(self, **subjects):
         with available():
             now = datetime.now(UTC)
@@ -114,7 +113,7 @@ class SecurityStores(ILayer):
                 if subject == value or (doc["type"] == "ip" and ip_address(subject) in ip_network(value)):
                     raise app.AccessDenied()
 
-    @ILayer.step(__name__, "security.audit")
+    @IRepository.step(__name__, "security.audit")
     def audit(self, rid, phase, method, route, identity=None, status=None, started=None):
         import psycopg
 

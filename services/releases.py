@@ -5,13 +5,14 @@ from contextlib import contextmanager
 from decimal import Decimal
 from threading import Lock
 
-from abstractions.abstraction import ILayer, actor
+from abstractions.abstraction import actor
 from constants.model import Model
 from dependencies.repository import RepositoryBinding
 from dtos.repository.releases import ReplayKey
 from dtos.service.releases import ProductQuery, RefreshClaim, RefreshCommand
 from exceptions import app
 from exceptions.warehouse import ContractError, PublicationError, StaleRelease
+from services.abstraction import IService
 from utilities.budget import Budget
 from utilities.tracing import stage
 
@@ -23,7 +24,7 @@ def _rows(rows):
     return [[str(value) if isinstance(value, Decimal) else value for value in row] for row in rows]
 
 
-class ReleaseService(ILayer):
+class ReleaseService(IService):
     """One admission lock and build budget for every request to this app."""
 
     def __init__(self, warehouse, clock, *, product_repository=None, product_binding=None):
@@ -37,7 +38,7 @@ class ReleaseService(ILayer):
     def product_repository(self):
         return self._repository if self._repository is not None else self._products.get()
 
-    @ILayer.step(__name__, "releases.reader")
+    @IService.step(__name__, "releases.reader")
     def reader(self):
         try:
             return self.warehouse.reader()
@@ -45,15 +46,15 @@ class ReleaseService(ILayer):
             logger.warning("Release unavailable error=%s", type(error).__name__)
             raise app.ReleaseUnavailable() from error
 
-    @ILayer.step(__name__, "releases.health")
+    @IService.step(__name__, "releases.health")
     def health(self):
         self.warehouse.active()
 
-    @ILayer.step(__name__, "releases.release")
+    @IService.step(__name__, "releases.release")
     def release(self):
         return self.reader().release
 
-    @ILayer.step(__name__, "releases.products")
+    @IService.step(__name__, "releases.products")
     def products(self):
         return self.product_repository.products
 
@@ -88,13 +89,13 @@ class ReleaseService(ILayer):
 
     @contextmanager
     def claim(self, body: RefreshCommand):
-        if not self.idempotency_key:
+        if not self.request_idempotency_key:
             yield RefreshClaim()
             return
         identity = actor.get()
         if identity is None:
             raise app.AccessDenied()
-        scope = ["POST /refresh", identity.user_urn, identity.username, identity.role, self.idempotency_key]
+        scope = ["POST /refresh", identity.user_urn, identity.username, identity.role, self.request_idempotency_key]
         key = hashlib.sha256(json.dumps(scope).encode()).hexdigest()
         payload = hashlib.sha256(json.dumps(sorted(set(body.products))).encode()).hexdigest()
         # The warehouse owns the DuckDB file exclusively. Claim before lookup
@@ -105,8 +106,7 @@ class ReleaseService(ILayer):
                 raise app.ReplayInProgress()
             warehouse.refresh_claims.add(key)
         try:
-            with warehouse.connection() as connection:
-                stored = warehouse.releases.replay(connection, key)
+            stored = warehouse.replay(key)
             if stored and stored.request_hash != payload:
                 raise app.ReplayMismatch()
             if stored:

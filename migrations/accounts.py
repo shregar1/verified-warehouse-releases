@@ -1,6 +1,6 @@
 """Upgrade a local account database in one transaction with foreign keys enabled."""
 
-from abstractions.abstraction import ILayer
+from migrations.abstraction import IMigration
 
 NOW = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
 COMMON = f"""
@@ -33,7 +33,7 @@ TYPES = (
 )
 
 
-@ILayer.step(__name__, "migrations.accounts")
+@IMigration.step(__name__, "migrations.accounts")
 def migrate(db):
     db.execute("BEGIN IMMEDIATE")
     legacy = []

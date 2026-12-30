@@ -1,7 +1,9 @@
 """Expected application failures. No transport dependencies."""
 
+from exceptions.app.abstraction import IAppException
 
-class ApplicationError(RuntimeError):
+
+class ApplicationError(RuntimeError, IAppException):
     key = "APPLICATION_ERROR"
 
     def __init__(self, message=None, *, retry_after: int | None = None):
@@ -83,3 +85,28 @@ class AccessDenied(ApplicationError):
 
 class RateLimited(ApplicationError):
     key = "RATE_LIMITED"
+
+
+__all__ = [
+    "IAppException",
+    "ApplicationError",
+    "ReleaseUnavailable",
+    "UnknownProduct",
+    "ProductUnavailable",
+    "InvalidProducts",
+    "ReplayInProgress",
+    "ReplayMismatch",
+    "RefreshBusy",
+    "ReleaseChanged",
+    "RefreshFailed",
+    "HashBusy",
+    "DuplicateUsername",
+    "InvalidCredentials",
+    "SelfRemoval",
+    "UserNotFound",
+    "SessionRequired",
+    "InvalidEnvelope",
+    "SecurityUnavailable",
+    "AccessDenied",
+    "RateLimited",
+]

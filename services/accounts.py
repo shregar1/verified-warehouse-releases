@@ -1,12 +1,10 @@
 """Local accounts and revocable bearer sessions."""
-
 import hashlib
 import logging
 import secrets
 from threading import BoundedSemaphore
 from time import time
 
-from abstractions.abstraction import ILayer
 from constants.model import Model
 from dependencies.repository import RepositoryBinding
 from dtos.repository.accounts import InsertSession, InsertUser
@@ -20,6 +18,7 @@ from dtos.service.accounts import (
 )
 from exceptions import app
 from repositories.accounts import AccountRepository
+from services.abstraction import IService
 from utilities.tracing import stage
 
 logger = logging.getLogger(__name__)
@@ -30,7 +29,7 @@ def digest(token):
     return hashlib.sha256(token).digest()
 
 
-class Accounts(ILayer):
+class Accounts(IService):
     def __init__(
         self, path, blocked_users=frozenset(), stores=None, *, repository=None, repository_factory=None
     ):
@@ -46,6 +45,12 @@ class Accounts(ILayer):
     @property
     def repository(self):
         return self._repository if self._repository is not None else self._binding.get()
+
+    def service_identity(self, role):
+        return self.repository.principal(None, role)
+
+    def identify_external(self, credentials, token):
+        return credentials.identify(token, self.repository)
 
     def connection(self):
         return self.repository.connection()

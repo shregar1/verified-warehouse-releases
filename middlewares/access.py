@@ -1,5 +1,4 @@
 """Single-process origin controls. Never trust client-supplied forwarding headers."""
-
 import asyncio
 import logging
 import secrets
@@ -9,15 +8,16 @@ from fastapi import HTTPException
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 
-from abstractions.abstraction import ILayer, actor, request_fields
+from abstractions.abstraction import actor, request_fields, request_id
 from abstractions.dependency import dependency_scope
 from controllers.responses import failure
 from decorators.access import Role
 from dtos.middleware.request_context import PostRequestContext
 from exceptions.app import ApplicationError
+from middlewares.abstraction import IMiddleware
 from middlewares.security import security_headers, validate_transport
 from utilities.budget import Budget, PrincipalBudget
-from utilities.tracing import request_id, stage
+from utilities.tracing import stage
 
 logger = logging.getLogger("access")
 
@@ -25,10 +25,10 @@ MAX_BODY = 8192
 NO_STORE = {"Cache-Control": "no-store"}
 
 
-class Access(ILayer):
-    def __init__(self, app, accounts, tokens, clock, routes, policy, credentials, stores):
+class Access(IMiddleware):
+    def __init__(self, app, accounts, tokens, clock, routes, policy, credentials, security):
         self.credentials = credentials
-        self.stores = stores
+        self.security = security
         self.routes = routes
         self.policy = policy
         self.app = app
@@ -44,20 +44,23 @@ class Access(ILayer):
         peer = (scope.get("client") or ("",))[0]
         if not self.policy.permits(peer):
             raise HTTPException(403, "Access denied")
+        # Alpha has no authenticated agent gateway. Never downgrade an agent to a bearer client.
+        if any(key in headers for key in ("x-agent", "x-agent-key", "x-mcp-key")):
+            raise HTTPException(403, "Agent access is disabled")
         role = self.routes.required(scope["method"], scope["path"])
-        if self.stores.redis is not None:
+        if self.security.limits_enabled:
             if role is Role.PUBLIC:
                 login = scope["method"] == "POST"
                 await run_in_threadpool(
-                    self.stores.charge, "login" if login else "public", 10 if login else 120
+                    self.security.charge, "login" if login else "public", 10 if login else 120
                 )
             else:
-                await run_in_threadpool(self.stores.charge, "peer:" + peer, 360)
-        if self.stores.mongo is not None:
+                await run_in_threadpool(self.security.charge, "peer:" + peer, 360)
+        if self.security.blocks_enabled:
             subjects = {"ip": peer}
             if "x-device-id" in headers:
                 subjects["device"] = headers["x-device-id"]
-            await run_in_threadpool(self.stores.check, **subjects)
+            await run_in_threadpool(self.security.check, **subjects)
         if role is Role.PUBLIC:
             return (self.login if scope["method"] == "POST" else self.public).take()
 
@@ -68,15 +71,15 @@ class Access(ILayer):
         identity = None
         if scheme.lower() == b"bearer" and token:
             if secrets.compare_digest(token, self.reader):
-                identity = self.accounts.repository.principal(None, "reader")
+                identity = self.accounts.service_identity("reader")
             elif self.operator and secrets.compare_digest(token, self.operator):
-                identity = self.accounts.repository.principal(None, "operator")
+                identity = self.accounts.service_identity("operator")
             elif len(token) == 43:
                 self.lookups.take()
                 identity = await run_in_threadpool(self.accounts.identify, token)
             elif self.credentials.public_key and len(token) <= 8192 and token.count(b".") == 2:
                 self.lookups.take()
-                identity = await run_in_threadpool(self.credentials.identify, token, self.accounts.repository)
+                identity = await run_in_threadpool(self.accounts.identify_external, self.credentials, token)
         if not identity:
             self.invalid.take()
             raise HTTPException(
@@ -88,19 +91,20 @@ class Access(ILayer):
         state = scope["state"]
         post = PostRequestContext.authenticated(
             state["pre_context"], user_id=identity.user_id, user_urn=identity.user_urn,
-            user_type_id=identity.user_type_id, user_type_code=identity.role,
+            user_type_id=identity.user_type_id, user_type_code=identity.role, tenant_urn=identity.user_urn,
         )
         state.update(identity=identity, post_context=post, request_context=post,
-                     user_id=post.user_id, user_urn=post.user_urn, user_type_id=post.user_type_id)
+                     user_id=post.user_id, user_urn=post.user_urn, user_type_id=post.user_type_id,
+                     user_type_code=post.user_type_code, tenant_urn=post.tenant_urn)
         request_fields.set({**request_fields.get(), "request_context": post})
         actor.set(identity)
-        if self.stores.redis is not None:
-            await run_in_threadpool(self.stores.charge, "authenticated", 300)
+        if self.security.limits_enabled:
+            await run_in_threadpool(self.security.charge, "authenticated", 300)
         if identity.username:
-            if self.stores.mongo is not None:
-                await run_in_threadpool(self.stores.check, user=identity.username)
-            if self.stores.redis is not None:
-                await run_in_threadpool(self.stores.charge, "user:" + identity.username, 100)
+            if self.security.blocks_enabled:
+                await run_in_threadpool(self.security.check, user=identity.username)
+            if self.security.limits_enabled:
+                await run_in_threadpool(self.security.charge, "user:" + identity.username, 100)
         if role is Role.OPERATOR and identity.role != "operator":
             raise HTTPException(403, "Operator access required")
 
@@ -158,7 +162,7 @@ class Access(ILayer):
             if scope["state"].get("audit_started"):
                 try:
                     await run_in_threadpool(
-                        self.stores.audit,
+                        self.security.audit,
                         rid,
                         "completed",
                         scope["method"],
@@ -184,8 +188,8 @@ class Access(ILayer):
         try:
             with self.step(__name__, "request.transport"):
                 validate_transport(scope, headers, MAX_BODY)
-            if self.stores.audit_dsn:
-                await run_in_threadpool(self.stores.audit, self.urn, "starting", scope["method"], "-")
+            if self.security.audit_enabled:
+                await run_in_threadpool(self.security.audit, self.request_urn, "starting", scope["method"], "-")
                 scope["state"]["audit_started"] = True
             with stage(logger, "authorize"):
                 await self.authorize(scope, headers)

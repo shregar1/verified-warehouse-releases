@@ -9,12 +9,13 @@ from fastapi.testclient import TestClient
 from loguru import logger
 
 from abstractions.abstraction import ILayer, configure_layer_logging
-from application import create_app
-from orchestrator.warehouse import Warehouse
+from app import Application
+from services.warehouse import Warehouse
+from tests.middlewares.request.abstraction import IRequestMiddlewareTest
 from utilities.hmac import DeviceHMAC
 
 
-class RequestContextTests(TestCase):
+class RequestContextTests(IRequestMiddlewareTest, TestCase):
     def setUp(self):
         self.proof = DeviceHMAC.from_env().issue()
         self.device = self.proof.split(".")[1]
@@ -22,7 +23,7 @@ class RequestContextTests(TestCase):
 
     def test_rejects_bad_references_on_all_routes_before_auth(self):
         owner = Mock(path=str(self.path))
-        app = create_app(owner, "read", "operator")
+        app = Application(owner, "read", "operator")
         with TestClient(app) as c:
             for path, operations in app.openapi()["paths"].items():
                 for method, operation in operations.items():
@@ -51,7 +52,7 @@ class RequestContextTests(TestCase):
 
     def test_state_isolation_and_error_headers(self):
         owner = Mock(path=str(self.path))
-        app = create_app(owner, "read")
+        app = Application(owner, "read")
 
         def context(request: Request):
             return [
@@ -59,9 +60,9 @@ class RequestContextTests(TestCase):
                 request.state.idempotency_key,
                 request.state.device_fingerprint,
                 request.state.transaction_id,
-                ILayer().reference_id,
-                ILayer().idempotency_key,
-                ILayer().device_fingerprint,
+                ILayer().request_reference_id,
+                ILayer().request_idempotency_key,
+                ILayer().request_device_fingerprint,
             ]
 
         # Exercise the real registered endpoint via an override of its service.
@@ -107,7 +108,7 @@ class RequestContextTests(TestCase):
         self.addCleanup(logger.remove, sink)
         warehouse = Warehouse(self.path, 0.01)
         self.addCleanup(warehouse.close)
-        with TestClient(create_app(warehouse, "read", "operator")) as c:
+        with TestClient(Application(warehouse, "read", "operator")) as c:
             r = c.post(
                 "/refresh",
                 json={},
@@ -125,7 +126,8 @@ class RequestContextTests(TestCase):
             <= {e["extra"]["channel"] for e in events}
         )
         for e in events:
+            self.assertFalse(any(k.endswith("_id") for k in e["extra"]))
             self.assertEqual(
-                [e["extra"][k] for k in ("reference_id", "idempotency_key", "device_fingerprint")],
+                [e["extra"][k] for k in ("reference_urn", "idempotency_key", "device_fingerprint")],
                 ["ref-1", log_identity("idempotency_key", "retry-1"), log_identity("device_fingerprint", self.device)],
             )

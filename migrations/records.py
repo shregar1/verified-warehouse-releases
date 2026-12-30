@@ -2,9 +2,9 @@
 
 import re
 
-from abstractions.abstraction import ILayer
 from constants.model import Model
 from dependencies.repository import RepositoryDependency
+from migrations.abstraction import IMigration
 
 FIELDS = RepositoryDependency(Model.RECORD).resolve().fields
 BUSINESS = "* EXCLUDE (" + ", ".join(FIELDS) + ")"
@@ -35,7 +35,7 @@ PRODUCT_FIELDS = """
 """
 
 
-@ILayer.step(__name__, "migrations.catalog")
+@IMigration.step(__name__, "migrations.catalog")
 def initialize_catalog(connection):
     for table, (fields, ddl) in CATALOG.items():
         existing = connection.execute(
@@ -56,7 +56,7 @@ def initialize_catalog(connection):
     connection.execute("INSERT INTO active_release(slot,id) VALUES (1,NULL) ON CONFLICT DO NOTHING")
 
 
-@ILayer.step(__name__, "migrations.record_columns")
+@IMigration.step(__name__, "migrations.record_columns")
 def migrate(connection):
     catalog = connection.execute("""
         SELECT table_name, list(column_name) FROM duckdb_columns()

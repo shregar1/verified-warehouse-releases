@@ -1,7 +1,10 @@
 from enum import StrEnum
 
+from abstractions.constant import ConstantEnumType
+from constants.abstraction import IConstant
 
-class Model(StrEnum):
+
+class Model(IConstant, StrEnum, metaclass=ConstantEnumType):
     IDENTITY = "identity"
     RECORD = "record"
     PRODUCT = "product"

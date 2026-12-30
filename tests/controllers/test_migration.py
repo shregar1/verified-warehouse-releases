@@ -1,27 +1,20 @@
-"""Compatibility checks covering the pre-migration public entry points."""
-
+"""Check the entry point layout and isolation of Alpha application instances."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock
 
-import accounts
-import products
-import server
-import warehouse
-from application import create_app
-from constants.warehouse.product import PRODUCTS
-from orchestrator.warehouse import Warehouse
+from app import Application
 from scripts.client import ReferenceClient as TestClient
-from services.accounts import Accounts
+from tests.controllers.abstraction import IControllerTest
 
 
-class MigrationTests(TestCase):
-    def test_legacy_imports_use_the_same_implementations(self):
-        self.assertIs(server.create_app, create_app)
-        self.assertIs(warehouse.Warehouse, Warehouse)
-        self.assertIs(products.PRODUCTS, PRODUCTS)
-        self.assertIs(accounts.Accounts, Accounts)
+class MigrationTests(IControllerTest, TestCase):
+    def test_root_contains_only_application_entry_points(self):
+        root = Path(__file__).resolve().parents[2]
+        self.assertEqual({p.name for p in root.glob("*.py")}, {"app.py", "main.py", "startup.py"})
+        for tool in ("demo", "design_note"):
+            self.assertTrue((root / "scripts" / f"{tool}.py").is_file())
 
     def test_controller_registration_and_per_app_isolation(self):
         with TemporaryDirectory() as root:
@@ -30,7 +23,7 @@ class MigrationTests(TestCase):
                 owner = Mock(path=str(Path(root) / name))
                 owner.reader.return_value.release.id = name
                 owner.reader.return_value.release.artifacts = {}
-                apps.append(create_app(owner, name))
+                apps.append(Application(owner, name))
             expected = {
                 "GET": {"/health", "/auth/me", "/release", "/products", "/products/{name}"},
                 "POST": {"/auth/login", "/auth/logout", "/auth/users", "/refresh"},

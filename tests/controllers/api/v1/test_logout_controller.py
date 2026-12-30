@@ -4,9 +4,10 @@ from unittest.mock import Mock
 from controllers.api.v1.accounts import LogoutController
 from dtos.orchestrator.accounts import LogoutInput
 from models.identity import Identity
+from tests.controllers.api.v1.abstraction import IV1ControllerTest
 
 
-class LogoutControllerTests(TestCase):
+class LogoutControllerTests(IV1ControllerTest, TestCase):
     def test_forwards_only_required_identity_fields(self):
         flow, request = Mock(), Mock()
         request.state.identity = Identity(

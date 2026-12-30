@@ -3,9 +3,10 @@ from unittest.mock import Mock
 
 from controllers.api.v1.releases import ReleaseFetchController
 from decorators.access import Role
+from tests.controllers.api.v1.abstraction import IV1ControllerTest
 
 
-class ReleaseFetchControllerTests(TestCase):
+class ReleaseFetchControllerTests(IV1ControllerTest, TestCase):
     def test_route_and_access(self):
         operation = Mock()
         controller = ReleaseFetchController(operation)

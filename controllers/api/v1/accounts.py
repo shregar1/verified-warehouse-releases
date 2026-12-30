@@ -1,7 +1,9 @@
 from fastapi import Request
 
-from abstractions.controller import ControllerLayer
-from decorators.access import Role, access
+from constants.api.definition import APIDefinition
+from controllers.api.v1.abstraction import IV1Controller
+from decorators.api import api
+from decorators.timer import timer
 from dtos.orchestrator.accounts import (
     CreateInput,
     LoginInput,
@@ -12,49 +14,36 @@ from dtos.orchestrator.accounts import (
 from dtos.request.accounts import Credentials, NewUser, Username
 
 
-@access(Role.OPERATOR)
-class CreateController(ControllerLayer):
-    path = "/auth/users"
-    name = "create"
-    methods = ("POST",)
-    status_code = 201
-
+class CreateController(IV1Controller):
+    @api(APIDefinition.CREATE)
+    @timer("controller")
     def handle(self, user: NewUser):
         return self.orchestrator.execute(
             CreateInput(username=user.username, password=user.password, role=user.role)
         )
 
 
-@access(Role.OPERATOR)
-class RemoveController(ControllerLayer):
-    path = "/auth/users/{username}"
-    name = "remove"
-    methods = ("DELETE",)
-
+class RemoveController(IV1Controller):
+    @api(APIDefinition.REMOVE)
+    @timer("controller")
     def handle(self, username: Username, request: Request):
         return self.orchestrator.execute(
             RemoveInput(username=username, actor_username=request.state.identity.username)
         )
 
 
-@access(Role.PUBLIC)
-class LoginController(ControllerLayer):
-    path = "/auth/login"
-    name = "login"
-    methods = ("POST",)
-
+class LoginController(IV1Controller):
+    @api(APIDefinition.LOGIN)
+    @timer("controller")
     def handle(self, credentials: Credentials):
         return self.orchestrator.execute(
             LoginInput(username=credentials.username, password=credentials.password)
         )
 
 
-@access(Role.READER)
-class LogoutController(ControllerLayer):
-    path = "/auth/logout"
-    name = "logout"
-    methods = ("POST",)
-
+class LogoutController(IV1Controller):
+    @api(APIDefinition.LOGOUT)
+    @timer("controller")
     def handle(self, request: Request):
         actor = request.state.identity
         return self.orchestrator.execute(
@@ -62,11 +51,9 @@ class LogoutController(ControllerLayer):
         )
 
 
-@access(Role.READER)
-class IdentityController(ControllerLayer):
-    path = "/auth/me"
-    name = "me"
-
+class IdentityController(IV1Controller):
+    @api(APIDefinition.ME)
+    @timer("controller")
     def handle(self, request: Request):
         actor = request.state.identity
         return self.orchestrator.execute(ProfileInput(username=actor.username, role=actor.role))

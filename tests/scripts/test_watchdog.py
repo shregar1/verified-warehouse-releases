@@ -6,10 +6,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from scripts.watchdog import check, heartbeat
+from tests.scripts.abstraction import IScriptTest
 from utilities.operational_logs import private_log
 
 
-class MonitorTests(unittest.TestCase):
+class MonitorTests(IScriptTest, unittest.TestCase):
     def test_readiness(self):
         now = datetime.now(timezone.utc)
         good = dict(checked=now.isoformat(), ready=True, release="live", free_bytes=100)

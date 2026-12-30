@@ -3,9 +3,10 @@ from unittest.mock import Mock
 
 from models.product import Product
 from orchestrator.api.v1.releases import ProductsOrchestrator
+from tests.orchestrator.api.v1.abstraction import IV1OrchestratorTest
 
 
-class ProductsOrchestratorTests(TestCase):
+class ProductsOrchestratorTests(IV1OrchestratorTest, TestCase):
     def test_hides_queries_and_contract(self):
         service = Mock()
         service.products.return_value = {

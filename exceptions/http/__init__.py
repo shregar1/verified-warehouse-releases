@@ -3,13 +3,17 @@
 from fastapi import HTTPException
 
 from exceptions import app
+from exceptions.http.abstraction import IHTTPException
 
 RESPONSES = {
     app.ReleaseUnavailable: (503, "Release unavailable"),
     app.UnknownProduct: (404, "Unknown product"),
     app.ProductUnavailable: (404, "Product unavailable"),
     app.InvalidProducts: (422, "Unknown products"),
-    app.ReplayInProgress: (409, "This refresh is still running, retry with the same key"),
+    app.ReplayInProgress: (
+        409,
+        "This refresh is still running, retry with the same key",
+    ),
     app.ReplayMismatch: (409, "This key was already used with a different payload"),
     app.RefreshBusy: (409, "Another refresh is running"),
     app.ReleaseChanged: (409, "Release changed, retry refresh"),
@@ -27,9 +31,12 @@ RESPONSES = {
 }
 
 
-class ControllerError(HTTPException):
+class ControllerError(HTTPException, IHTTPException):
     def __init__(self, error: app.ApplicationError):
         status, message = RESPONSES.get(type(error), (500, "Internal server error"))
         headers = {"Retry-After": str(error.retry_after)} if error.retry_after else None
         self.key = error.key
         super().__init__(status, message, headers)
+
+
+__all__ = ["IHTTPException", "ControllerError"]

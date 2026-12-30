@@ -1,15 +1,15 @@
-from dtos.abstraction import IDTO
+from dtos.orchestrator.abstraction import IOrchestratorDTO
 from dtos.response.payloads import Release
 
 
-class ProductInput(IDTO):
+class ProductInput(IOrchestratorDTO):
     name: str
 
 
-class RefreshInput(IDTO):
+class RefreshInput(IOrchestratorDTO):
     products: tuple[str, ...]
 
 
-class RefreshResult(IDTO):
+class RefreshResult(IOrchestratorDTO):
     release: Release
     replayed: bool

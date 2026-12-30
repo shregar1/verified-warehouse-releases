@@ -3,9 +3,10 @@ from unittest.mock import Mock
 
 from dtos.response.payloads import Health
 from orchestrator.api.v1.releases import HealthOrchestrator
+from tests.orchestrator.api.v1.abstraction import IV1OrchestratorTest
 
 
-class HealthOrchestratorTests(TestCase):
+class HealthOrchestratorTests(IV1OrchestratorTest, TestCase):
     def test_checks_service_before_reporting_ok(self):
         service = Mock()
         self.assertEqual(HealthOrchestrator(service).execute(), Health(status="ok"))

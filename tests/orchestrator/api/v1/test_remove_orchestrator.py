@@ -5,9 +5,10 @@ from dtos.orchestrator.accounts import RemoveInput
 from dtos.response.payloads import Removed
 from dtos.service.accounts import DeleteAccount
 from orchestrator.api.v1.accounts import RemoveOrchestrator
+from tests.orchestrator.api.v1.abstraction import IV1OrchestratorTest
 
 
-class RemoveOrchestratorTests(TestCase):
+class RemoveOrchestratorTests(IV1OrchestratorTest, TestCase):
     def test_remove_command_and_response(self):
         service = Mock()
         command = DeleteAccount(target="alice", actor="bob")

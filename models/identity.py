@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 
+from models.abstraction import IModel
+
 
 @dataclass(frozen=True)
-class Identity:
+class Identity(IModel):
     username: str | None
     role: str
     session: bytes | None = None

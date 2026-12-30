@@ -3,10 +3,11 @@ from unittest import TestCase
 from starlette.datastructures import Headers
 
 from constants.request_headers import parse_headers
+from tests.constants.abstraction import IConstantTest
 from utilities.hmac import DeviceHMAC
 
 
-class RequestHeadersTests(TestCase):
+class RequestHeadersTests(IConstantTest, TestCase):
     def test_only_standard_idempotency_header_is_recognized(self):
         fields, error = parse_headers(
             Headers(

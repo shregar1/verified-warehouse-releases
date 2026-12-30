@@ -6,9 +6,10 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from scripts import adversarial
+from tests.scripts.abstraction import IScriptTest
 
 
-class AdversarialTests(unittest.TestCase):
+class AdversarialTests(IScriptTest, unittest.TestCase):
     def test_batch_records_failure_and_continues(self):
         def simulate(folder, seed):
             if seed == 1:

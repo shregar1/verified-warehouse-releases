@@ -3,9 +3,10 @@ from unittest import TestCase
 from pydantic import ValidationError
 
 from dtos.request.refresh import Refresh
+from tests.dtos.request.abstraction import IRequestDTOTest
 
 
-class RefreshTests(TestCase):
+class RefreshTests(IRequestDTOTest, TestCase):
     def test_rejects_typos_and_limits(self):
         for value in (
             {"product": ["oops"]},

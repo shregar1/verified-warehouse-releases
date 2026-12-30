@@ -5,22 +5,24 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from application import create_app
+from abstractions.abstraction import request_id
+from app import Application
 from constants.warehouse.product import PRODUCTS
-from demo import REPORT
-from orchestrator.warehouse import Warehouse
 from scripts.client import ReferenceClient as TestClient
-from utilities.tracing import RequestFilter, request_id
+from scripts.demo import REPORT
+from services.warehouse import Warehouse
+from tests.utilities.abstraction import IUtilityTest
+from utilities.tracing import RequestFilter
 
 
-class TraceTests(unittest.TestCase):
+class TraceTests(IUtilityTest, unittest.TestCase):
     def test_correlation_rollback_retry_and_redaction(self):
         with TemporaryDirectory() as folder:
             w = Warehouse(Path(folder)/"test.duckdb", 0.01)
             try:
                 base = w.publish(w.build(w.active(), ()))
                 secret = "do-not-log-this-secret"
-                with TestClient(create_app(w, "read", secret), raise_server_exceptions=False,
+                with TestClient(Application(w, "read", secret), raise_server_exceptions=False,
                                 headers={"Authorization": "Bearer " + secret}) as client:
                     with self.assertLogs(level="INFO") as log:
                         handler = logging.getLogger().handlers[0]
@@ -41,7 +43,7 @@ class TraceTests(unittest.TestCase):
                     self.assertEqual(len({r.headers["x-request-id"] for r in [ok, error, failure, bad]}), 4)
                     def lines(response):
                         return "\n".join(r.getMessage() for r in log.records
-                                         if r.request_id == response.headers["x-request-id"])
+                                         if r.urn == response.headers["x-transaction-urn"])
                     self.assertIn("stage=verify outcome=ContractError", lines(error))
                     self.assertNotIn("PUBLISHED", lines(error))
                     self.assertIn("stage=orchestrator.login event=starting parent=controller.login", lines(bad))

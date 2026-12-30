@@ -1,9 +1,11 @@
 from dataclasses import dataclass
 from hashlib import sha256
 
+from models.abstraction import IModel
+
 
 @dataclass(frozen=True)
-class Product:
+class Product(IModel):
     owner: str
     dependencies: tuple[str, ...]
     grain: tuple[str, ...]

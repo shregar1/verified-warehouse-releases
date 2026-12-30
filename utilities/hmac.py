@@ -1,10 +1,11 @@
 """Issue and verify opaque device credentials independently of bearer authentication."""
-
 import hashlib
 import hmac
 import os
 import re
 import secrets
+
+from utilities.abstraction import IUtility
 
 KEY_ENV = "ALPHA_DEVICE_HMAC_KEY"
 _DOMAIN = b"alpha/device/v1\x00"
@@ -12,7 +13,7 @@ _LOCAL_KEY = secrets.token_bytes(32)
 DEVICE_PATTERN = r"^v1\.[0-9a-f]{32}\.[0-9a-f]{64}$"
 
 
-class DeviceHMAC:
+class DeviceHMAC(IUtility):
     def __init__(self, key: bytes):
         if len(key) != 32:
             raise ValueError("Device signing requires a 32-byte key")

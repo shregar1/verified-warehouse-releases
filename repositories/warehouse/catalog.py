@@ -1,33 +1,36 @@
-"""DuckDB statements. The orchestrator owns the transaction and publication lock."""
-
+"""DuckDB statements. The warehouse service holds the publication lock across repository transactions."""
 import json
 from types import MappingProxyType
 
 from fastapi import Depends
 
-from abstractions.abstraction import ILayer
 from constants.model import Model
 from dependencies.model import ModelDependency
 from dtos.repository.releases import ReplayKey, StoredReplay
 from models.release import Candidate, Release
+from repositories.warehouse.abstraction import IWarehouseRepository
 
 
-class CandidateRepository(ILayer):
+class CandidateRepository(IWarehouseRepository):
+    def simulate_legacy_contracts(self, connection):
+        """Downgrade evidence in a disposable simulation catalog."""
+        connection.execute("UPDATE verified_artifact SET contract = 1")
+
     def __init__(self, *, model: type[Candidate] = Depends(ModelDependency(Model.CANDIDATE))):
         self.model = model
 
-    @ILayer.step(__name__, "warehouse.candidate")
+    @IWarehouseRepository.step(__name__, "warehouse.candidate")
     def stage(self, base_id, manifest):
         return self.model(base_id, MappingProxyType(dict(manifest)))
 
-    @ILayer.step(__name__, "warehouse.record")
+    @IWarehouseRepository.step(__name__, "warehouse.record")
     def record(self, connection, artifact, name, source, contract, inputs, checks):
         connection.execute(
             "INSERT INTO verified_artifact (id,product,source,contract,inputs,checks) VALUES (?, ?, ?, ?, ?, ?)",
             [artifact, name, source, contract, json.dumps(inputs), json.dumps(checks)],
         )
 
-    @ILayer.step(__name__, "warehouse.artifact_catalog")
+    @IWarehouseRepository.step(__name__, "warehouse.artifact_catalog")
     def artifact_catalog(self, connection, manifest):
         rows = connection.execute(
             """
@@ -42,11 +45,11 @@ class CandidateRepository(ILayer):
         return {row[0]: row[1:] for row in rows}
 
 
-class ReleaseRepository(ILayer):
+class ReleaseRepository(IWarehouseRepository):
     def __init__(self, *, model: type[Release] = Depends(ModelDependency(Model.RELEASE))):
         self.model = model
 
-    @ILayer.step(__name__, "warehouse.refresh_replay")
+    @IWarehouseRepository.step(__name__, "warehouse.refresh_replay")
     def replay(self, connection, scope_hash):
         row = connection.execute("""
             SELECT request_hash, release_id, artifacts FROM refresh_replay
@@ -56,7 +59,7 @@ class ReleaseRepository(ILayer):
         if row:
             return StoredReplay(row[0], self.model(row[1], MappingProxyType(json.loads(row[2]))))
 
-    @ILayer.step(__name__, "warehouse.save_refresh")
+    @IWarehouseRepository.step(__name__, "warehouse.save_refresh")
     def save_refresh(self, connection, replay: ReplayKey, release):
         connection.execute("""
             DELETE FROM refresh_replay
@@ -67,7 +70,7 @@ class ReleaseRepository(ILayer):
             VALUES (?, ?, ?, ?)
         """, [replay.scope_hash, replay.request_hash, release.id, json.dumps(dict(release.artifacts))])
 
-    @ILayer.step(__name__, "warehouse.active")
+    @IWarehouseRepository.step(__name__, "warehouse.active")
     def active(self, connection):
         release_id, manifest = connection.execute("""
             SELECT a.id, r.artifacts FROM active_release a
@@ -75,11 +78,11 @@ class ReleaseRepository(ILayer):
         """).fetchone()
         return self.model(release_id, MappingProxyType(json.loads(manifest) if manifest else {}))
 
-    @ILayer.step(__name__, "warehouse.current_id")
+    @IWarehouseRepository.step(__name__, "warehouse.current_id")
     def current_id(self, connection):
         return connection.execute("SELECT id FROM active_release WHERE slot = 1").fetchone()[0]
 
-    @ILayer.step(__name__, "warehouse.publish")
+    @IWarehouseRepository.step(__name__, "warehouse.publish")
     def publish(self, connection, release_id, manifest):
         connection.execute(
             "INSERT INTO release (id,artifacts) VALUES (?, ?)", [release_id, json.dumps(manifest)]
@@ -90,7 +93,7 @@ class ReleaseRepository(ILayer):
         )
         return self.model(release_id, MappingProxyType(dict(manifest)))
 
-    @ILayer.step(__name__, "warehouse.artifact_tables")
+    @IWarehouseRepository.step(__name__, "warehouse.artifact_tables")
     def artifact_tables(self, connection):
         return [
             table
@@ -101,7 +104,7 @@ class ReleaseRepository(ILayer):
         """).fetchall()
         ]
 
-    @ILayer.step(__name__, "warehouse.retire")
+    @IWarehouseRepository.step(__name__, "warehouse.retire")
     def retire(self, connection, unreachable, active):
         for table in unreachable:
             connection.execute(f"DROP TABLE {table}")

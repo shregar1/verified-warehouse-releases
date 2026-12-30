@@ -4,9 +4,10 @@ from unittest import TestCase
 
 from dtos.repository.accounts import InsertSession, InsertUser, PasswordRecord
 from repositories.accounts import AccountRepository
+from tests.repositories.abstraction import IRepositoryTest
 
 
-class AccountRepositoryTests(TestCase):
+class AccountRepositoryTests(IRepositoryTest, TestCase):
     def test_session_expiry_and_deletion(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         repo = AccountRepository(root / "users.db")

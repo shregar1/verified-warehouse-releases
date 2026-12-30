@@ -1,22 +1,21 @@
 """Local policy loaded once per service start. Invalid configuration stops startup."""
-
 import os
 import re
 from dataclasses import dataclass
 from ipaddress import ip_address, ip_network
 
-from abstractions.abstraction import ILayer
+from configurations.abstraction import IConfiguration
 
 
 @dataclass(frozen=True)
-class SecurityPolicy(ILayer):
+class SecurityPolicy(IConfiguration):
     allowed: tuple = ()
     denied: tuple = ()
     blocked_users: frozenset[str] = frozenset()
     production: bool = False
 
     @classmethod
-    @ILayer.step(__name__, "configuration.security")
+    @IConfiguration.step(__name__, "configuration.security")
     def from_env(cls):
         def entries(name):
             raw = os.environ.get("WAREHOUSE_" + name)

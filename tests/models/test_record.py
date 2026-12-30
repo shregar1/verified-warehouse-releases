@@ -1,9 +1,10 @@
 from unittest import TestCase
 
 from models.record import Record
+from tests.models.abstraction import IModelTest
 
 
-class RecordTests(TestCase):
+class RecordTests(IModelTest, TestCase):
     def test_metadata_and_urn_are_per_record(self):
         first, second = Record(), Record()
         first.metadata["source"] = "test"

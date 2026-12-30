@@ -2,9 +2,10 @@ from unittest import TestCase
 
 from exceptions.app import ApplicationError, RateLimited
 from exceptions.http import ControllerError
+from tests.exceptions.http.abstraction import IHTTPExceptionTest
 
 
-class ControllerErrorTests(TestCase):
+class ControllerErrorTests(IHTTPExceptionTest, TestCase):
     def test_maps_retry_delay_and_protects_unknown_details(self):
         error = ControllerError(RateLimited(retry_after=12))
         self.assertEqual(

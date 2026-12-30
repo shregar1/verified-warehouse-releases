@@ -1,3 +1,4 @@
+import duckdb
 import sqlite3
 import unittest
 from contextlib import closing
@@ -5,14 +6,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import duckdb
-
-from orchestrator.warehouse import Warehouse
 from scripts.operate import AUTH, DB, backup, verify
 from services.accounts import Accounts
+from services.warehouse import Warehouse
+from tests.scripts.abstraction import IScriptTest
 
 
-class OperationTests(unittest.TestCase):
+class OperationTests(IScriptTest, unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
         data = self.root / "data"

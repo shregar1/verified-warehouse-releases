@@ -2,9 +2,10 @@ from unittest import TestCase
 from unittest.mock import Mock
 
 from abstractions.dependency import RequestDependencies
+from tests.abstractions.abstraction import IAbstractionTest
 
 
-class RequestDependenciesTests(TestCase):
+class RequestDependenciesTests(IAbstractionTest, TestCase):
     def test_same_binding_is_cached_only_within_one_request(self):
         dependency = Mock()
         dependency.resolve.side_effect = lambda *a, **k: object()

@@ -1,9 +1,9 @@
-from abstractions.abstraction import ILayer
 from constants.warehouse.product import PRODUCTS
+from utilities.warehouse.abstraction import IWarehouseUtility
 
 
 def dependency_levels(products=PRODUCTS):
-    with ILayer.step(__name__, "warehouse.dependency_levels"):
+    with IWarehouseUtility.step(__name__, "warehouse.dependency_levels"):
         levels = list(_levels(products))
     yield from levels
 

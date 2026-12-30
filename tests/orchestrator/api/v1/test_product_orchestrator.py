@@ -4,9 +4,10 @@ from unittest.mock import Mock
 from dtos.orchestrator.releases import ProductInput
 from dtos.service.releases import ProductQuery
 from orchestrator.api.v1.releases import ProductOrchestrator
+from tests.orchestrator.api.v1.abstraction import IV1OrchestratorTest
 
 
-class ProductOrchestratorTests(TestCase):
+class ProductOrchestratorTests(IV1OrchestratorTest, TestCase):
     def test_count_and_sample_use_same_reader(self):
         service = Mock()
         reader = service.product_reader.return_value

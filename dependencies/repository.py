@@ -1,22 +1,22 @@
 from dataclasses import dataclass
 from functools import cached_property
 
-from abstractions.abstraction import ILayer
 from abstractions.dependency import in_request, resolve_dependency
 from constants.model import Model
+from dependencies.abstraction import IDependency
 from factories.repository import RepositoryFactory
 
 
 @dataclass(frozen=True)
-class RepositoryDependency(ILayer):
+class RepositoryDependency(IDependency):
     key: Model
 
-    @ILayer.step(__name__, "repository.resolve")
+    @IDependency.step(__name__, "repository.resolve")
     def resolve(self, factory: RepositoryFactory | None = None, **kwargs):
         return (factory or RepositoryFactory()).get_instance(self.key, **kwargs)
 
 
-class RepositoryBinding:
+class RepositoryBinding(IDependency):
     """An application binding with a separate fallback for standalone callers."""
 
     def __init__(self, key, factory, **kwargs):

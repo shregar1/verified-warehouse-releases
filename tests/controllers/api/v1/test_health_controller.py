@@ -3,9 +3,10 @@ from unittest.mock import Mock
 
 from controllers.api.v1.releases import HealthController
 from decorators.access import Role
+from tests.controllers.api.v1.abstraction import IV1ControllerTest
 
 
-class HealthControllerTests(TestCase):
+class HealthControllerTests(IV1ControllerTest, TestCase):
     def test_route_and_access(self):
         operation = Mock()
         controller = HealthController(operation)

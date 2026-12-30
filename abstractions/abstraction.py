@@ -9,14 +9,30 @@ from uuid import uuid4
 
 from loguru import logger
 
-from utilities.log_identity import log_identity
-
 request_id = ContextVar("request_id", default="-")
 reference_urn = ContextVar("reference_urn", default=None)
 request_fields = ContextVar("request_fields", default={})
 actor = ContextVar("actor", default=None)
 _parent = ContextVar("parent_step", default="-")
 _bridge = None
+
+LOG_FIELDS = ("urn", "reference_urn", "idempotency_key", "device_fingerprint", "user_urn", "user_type_code", "tenant_urn")
+
+
+def log_fields():
+    """Only expose URNs, the verified role and masked client values to log sinks."""
+    from utilities.log_identity import log_identity
+    fields = request_fields.get()
+    context = fields.get("request_context")
+    return {
+        "urn": request_id.get(),
+        "reference_urn": reference_urn.get() or "-",
+        "idempotency_key": (context.idempotency_key or "-") if context else log_identity("idempotency_key", fields.get("idempotency_key")),
+        "device_fingerprint": context.device_fingerprint if context else log_identity("device_fingerprint", fields.get("device_fingerprint")),
+        "user_urn": getattr(context, "user_urn", None) or "-",
+        "user_type_code": getattr(context, "user_type_code", None) or "-",
+        "tenant_urn": getattr(context, "tenant_urn", None) or "-",
+    }
 
 
 def configure_layer_logging():
@@ -31,17 +47,7 @@ def configure_layer_logging():
         logging.getLogger(fields["channel"]).log(
             record["level"].no,
             record["message"],
-            extra={
-                "urn": fields["urn"],
-                "idempotency_key": fields["idempotency_key"],
-                "device_fingerprint": fields["device_fingerprint"],
-                "reference_id": fields["reference_id"],
-                "reference_urn": fields["reference_urn"],
-                "parent_step": fields["parent"],
-                "user_id": fields["user_id"],
-                "user_urn": fields["user_urn"],
-                "user_type_id": fields["user_type_id"],
-            },
+            extra={**{name: fields[name] for name in LOG_FIELDS}, "parent_step": fields["parent"]},
         )
 
     try:
@@ -55,7 +61,7 @@ def configure_layer_logging():
 
 class ILayer(ABC):
     @property
-    def urn(self):
+    def request_urn(self):
         return request_id.get()
 
     @property
@@ -63,15 +69,15 @@ class ILayer(ABC):
         return request_fields.get().get("request_context")
 
     @property
-    def reference_id(self):
+    def request_reference_id(self):
         return reference_urn.get()
 
     @property
-    def idempotency_key(self):
+    def request_idempotency_key(self):
         return request_fields.get().get("idempotency_key")
 
     @property
-    def device_fingerprint(self):
+    def request_device_fingerprint(self):
         return request_fields.get().get("device_fingerprint")
 
     @property
@@ -80,27 +86,13 @@ class ILayer(ABC):
 
     @staticmethod
     def bound_logger(channel):
-        identity = actor.get()
-        context = request_fields.get().get("request_context")
-        return logger.bind(
-            urn=request_id.get(),
-            idempotency_key=(context.idempotency_key or "-") if context else log_identity("idempotency_key", request_fields.get().get("idempotency_key")),
-            device_fingerprint=context.device_fingerprint if context else log_identity("device_fingerprint", request_fields.get().get("device_fingerprint")),
-            reference_id=reference_urn.get(),
-            reference_urn=reference_urn.get(),
-            user_id=getattr(identity, "user_id", None),
-            user_urn=getattr(identity, "user_urn", None),
-            user_type_id=getattr(identity, "user_type_id", None),
-            parent=_parent.get(),
-            channel=channel,
-        )
+        return logger.bind(**log_fields(), parent=_parent.get(), channel=channel)
 
     @staticmethod
     @contextmanager
     def step(channel, operation, *, model=None):
         reset = request_id.set(uuid4().hex) if request_id.get() == "-" else None
         parent = _parent.get()
-        bound = ILayer.bound_logger(channel)
         token = _parent.set(operation)
         start = monotonic()
         outcome = "interrupted"
@@ -110,10 +102,10 @@ class ILayer(ABC):
             if _bridge is None:
                 # Library callers control their own logging configuration.
                 logging.getLogger(channel).log(
-                    level, message, extra={"urn": request_id.get(), **request_fields.get(), "reference_urn": reference_urn.get(), "parent_step": parent}
+                    level, message, extra={**log_fields(), "parent_step": parent}
                 )
             else:
-                bound.log(logging.getLevelName(level), message)
+                logger.bind(**log_fields(), parent=parent, channel=channel).log(logging.getLevelName(level), message)
 
         try:
             emit(logging.INFO, f"stage={operation} event=starting parent={parent}{detail}")

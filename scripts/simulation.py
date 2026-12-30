@@ -1,5 +1,4 @@
 """Replay warehouse API journeys against an isolated, legacy SF0.01 release."""
-
 import os
 import random
 import secrets
@@ -11,10 +10,11 @@ from tempfile import TemporaryDirectory
 
 from fastapi.routing import APIRoute
 
-from application import create_app
-from demo import REPORT, SALES, SHARED
-from orchestrator.warehouse import Warehouse
+from app import Application
+from scripts.abstraction import IScript
 from scripts.client import ReferenceClient as TestClient
+from scripts.demo import REPORT, SALES, SHARED
+from services.warehouse import Warehouse
 
 SHIP = "daily_shipmode_performance"
 # Independent of the coordinator's graph traversal so a missing rebuild is observable.
@@ -51,10 +51,10 @@ def simulation_client():
             warehouse.publish(warehouse.build(warehouse.active(), ()))
             # Reproduce the catalog from before definition-based contract IDs.
             with warehouse.connection() as connection:
-                connection.execute("UPDATE verified_artifact SET contract = 1")
+                warehouse.candidates.simulate_legacy_contracts(connection)
         with closing(Warehouse(path, 0.01)) as warehouse:
             # Model spaced requests without sleeping or relaxing the production budgets.
-            app = create_app(warehouse, "reader", "operator", clock=count(step=10).__next__)
+            app = Application(warehouse, "reader", "operator", clock=count(step=10).__next__)
             with TestClient(app, headers={"Authorization": "Bearer operator"}) as client:
                 yield client
 
@@ -64,7 +64,7 @@ def check(label, actual, expected):
         raise AssertionError(f"{label}: expected {expected!r}, got {actual!r}")
 
 
-class SimulationRunner:
+class SimulationRunner(IScript):
     def __init__(self, client):
         self.client = client
         self.called = set()

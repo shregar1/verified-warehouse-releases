@@ -5,9 +5,10 @@ from fastapi import Response
 from fastapi.testclient import TestClient
 
 from scripts.swagger import create_ui
+from tests.scripts.abstraction import IScriptTest
 
 
-class SwaggerTests(unittest.TestCase):
+class SwaggerTests(IScriptTest, unittest.TestCase):
     def test_pairing_and_expiry(self):
         host = "127.0.0.1:9911"
         now = [0]

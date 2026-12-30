@@ -1,15 +1,15 @@
 from dataclasses import dataclass
 
-from dtos.abstraction import IDTO
 from dtos.repository.releases import ReplayKey
+from dtos.service.abstraction import IServiceDTO
 from models.release import Release
 
 
-class ProductQuery(IDTO):
+class ProductQuery(IServiceDTO):
     name: str
 
 
-class RefreshCommand(IDTO):
+class RefreshCommand(IServiceDTO):
     products: tuple[str, ...]
 
 

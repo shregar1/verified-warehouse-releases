@@ -1,13 +1,12 @@
 """Direct TLS for the coordinator. Proxies never establish trust by header."""
-
 import os
 import ssl
 from ipaddress import ip_address
 
-from abstractions.abstraction import ILayer
+from configurations.abstraction import IConfiguration
 
 
-@ILayer.step(__name__, "configuration.transport")
+@IConfiguration.step(__name__, "configuration.transport")
 def tls_options(host):
     cert = os.getenv("WAREHOUSE_TLS_CERT")
     key = os.getenv("WAREHOUSE_TLS_KEY")

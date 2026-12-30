@@ -1,9 +1,8 @@
 """Last check on controller results. The login operation issues one bearer token."""
-
 import re
 
-from abstractions.abstraction import ILayer
 from dtos.response.abstraction import IResponseDTO
+from utilities.abstraction import IUtility
 
 SECRET = re.compile(
     r"api_?key|secret|access_token|auth_token|private_key|password|bearer_token|refresh_token", re.I
@@ -29,7 +28,7 @@ def _clean(item):
     return item
 
 
-@ILayer.step(__name__, "response.sanitize")
+@IUtility.step(__name__, "response.sanitize")
 def sanitize(result, operation):
     if operation == "login":
         if isinstance(result, IResponseDTO):

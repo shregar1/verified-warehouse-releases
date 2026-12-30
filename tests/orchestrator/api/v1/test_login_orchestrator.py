@@ -5,9 +5,10 @@ from dtos.orchestrator.accounts import LoginInput
 from dtos.response.payloads import Login
 from dtos.service.accounts import Authenticate, IssuedToken
 from orchestrator.api.v1.accounts import LoginOrchestrator
+from tests.orchestrator.api.v1.abstraction import IV1OrchestratorTest
 
 
-class LoginOrchestratorTests(TestCase):
+class LoginOrchestratorTests(IV1OrchestratorTest, TestCase):
     def test_login_command_and_response(self):
         service = Mock()
         command = Authenticate(username="alice", password="local demo password")

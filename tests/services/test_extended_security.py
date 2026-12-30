@@ -1,5 +1,6 @@
 import base64
 import json
+import jwt
 import os
 import time
 import unittest
@@ -8,7 +9,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-import jwt
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -17,9 +17,10 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from loguru import logger
 
 from abstractions.abstraction import configure_layer_logging, request_id
-from application import create_app
+from app import Application
 from configurations.transport import tls_options
 from scripts.client import ReferenceClient as TestClient
+from tests.services.abstraction import IServiceTest
 from utilities.privacy import sanitize
 
 
@@ -27,7 +28,7 @@ def b64(raw):
     return base64.b64encode(raw).decode()
 
 
-class ExtendedTests(unittest.TestCase):
+class ExtendedTests(IServiceTest, unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.owner = Mock(path=str(self.root / "warehouse"))
@@ -35,7 +36,7 @@ class ExtendedTests(unittest.TestCase):
 
     def client(self, **settings):
         with patch.dict(os.environ, settings):
-            app = create_app(self.owner, "reader", "admin")
+            app = Application(self.owner, "reader", "admin")
         return self.enterContext(TestClient(app, client=("127.0.0.1", 9999)))
 
     def test_signed_identity_requires_claims_and_persistent_logout(self):

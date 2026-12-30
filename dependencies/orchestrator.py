@@ -2,12 +2,12 @@ from dataclasses import dataclass
 
 from fastapi import Depends
 
-from abstractions.abstraction import ILayer
+from dependencies.abstraction import IDependency
 from factories.orchestrator import OrchestratorFactory
 
 
 @dataclass(frozen=True)
-class OrchestratorDependency(ILayer):
+class OrchestratorDependency(IDependency):
     key: str
 
     def provider(self):

@@ -4,9 +4,10 @@ from unittest.mock import Mock
 from controllers.api.v1.accounts import CreateController
 from dtos.orchestrator.accounts import CreateInput
 from dtos.request.accounts import NewUser
+from tests.controllers.api.v1.abstraction import IV1ControllerTest
 
 
-class CreateControllerTests(TestCase):
+class CreateControllerTests(IV1ControllerTest, TestCase):
     def test_projects_credentials_into_internal_input(self):
         flow = Mock()
         body = NewUser(username="alice", password="sample secret value")

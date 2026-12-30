@@ -8,14 +8,15 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 from uuid import UUID
 
-from application import create_app
+from app import Application
 from models.record import Record
-from orchestrator.warehouse import Warehouse
 from repositories.accounts import AccountRepository
 from scripts.client import ReferenceClient as TestClient
+from services.warehouse import Warehouse
+from tests.migrations.abstraction import IMigrationTest
 
 
-class RecordTests(unittest.TestCase):
+class RecordTests(IMigrationTest, unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
 
@@ -61,7 +62,7 @@ class RecordTests(unittest.TestCase):
         self.assertIsNone(repo.credentials("old"))
 
     def test_envelope_contract_and_http_errors(self):
-        app = create_app(Mock(path=str(self.root / "db")), "reader", "operator")
+        app = Application(Mock(path=str(self.root / "db")), "reader", "operator")
         with TestClient(app) as c:
             for response, code, key in [
                 (c.get("/health", headers={"X-Reference-ID": "client-1"}), 200, "HEALTH_SUCCESS"),
@@ -90,7 +91,7 @@ class RecordTests(unittest.TestCase):
             [
                 sys.executable,
                 "-c",
-                "from orchestrator.warehouse import Warehouse; import os,sys; w=Warehouse(sys.argv[1],.01); os._exit(0)",
+                "from services.warehouse import Warehouse; import os,sys; w=Warehouse(sys.argv[1],.01); os._exit(0)",
                 str(path),
             ],
             check=True,

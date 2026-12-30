@@ -1,14 +1,14 @@
 from dataclasses import dataclass
 
-from abstractions.abstraction import ILayer
 from constants.model import Model
+from dependencies.abstraction import IDependency
 from factories.model import ModelFactory
 
 
 @dataclass(frozen=True)
-class ModelDependency(ILayer):
+class ModelDependency(IDependency):
     key: Model
 
-    @ILayer.step(__name__, "model.resolve")
+    @IDependency.step(__name__, "model.resolve")
     def resolve(self, factory: ModelFactory | None = None) -> type:
         return (factory or ModelFactory()).get_class(self.key)

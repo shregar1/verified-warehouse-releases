@@ -2,11 +2,11 @@
 
 from uuid import uuid4
 
-from abstractions.abstraction import ILayer
+from migrations.abstraction import IMigration
 from migrations.records import initialize_catalog, migrate
 
 
-@ILayer.step(__name__, "migrations.initialize")
+@IMigration.step(__name__, "migrations.initialize")
 def initialize(connection, scale):
     initialize_catalog(connection)
     existing = connection.execute("SELECT id, scale FROM source_snapshot").fetchone()

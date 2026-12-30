@@ -1,5 +1,7 @@
 # Verified warehouse releases
 
+[Engineering rules, request flow and repository structure](docs/rules.md)
+
 Two squads build Sales and Fulfillment products concurrently over a shared
 TPC-H model. Readers pin a verified release, and a publication race demonstrates
 why a candidate can pass its contract and still be stale.
@@ -12,7 +14,7 @@ blocklists and audit logging.
 
 Alpha follows the Lattice Pi package layout. `main.py` loads configuration,
 opens one DuckDB owner and starts the coordinator. `startup.py` sets up logs
-and publishes only if no release exists. `application.create_app` assembles
+and publishes only if no release exists. `app.Application` assembles
 the ten existing routes without starting a server.
 
 | Location | Responsibility |
@@ -28,7 +30,7 @@ the ten existing routes without starting a server.
 | `models/`, `exceptions/` | Define identities, products, releases and domain errors |
 | `services/` | Manage accounts, admit refreshes, serve pinned reads and verify product contracts |
 | `orchestrator/api/v1/` | Coordinate one operation per request with injected application services |
-| `orchestrator/warehouse.py` | Own the database, schedule builds, pin readers and coordinate atomic publication |
+| `services/warehouse.py` | Own the database, schedule builds, pin readers and coordinate atomic publication |
 | `repositories/`, `migrations/` | Execute SQLite and DuckDB statements and initialize the existing catalog |
 | `constants/warehouse/`, `utilities/` | Define products, plan dependencies, bound traffic, trace requests and finalize transactions |
 | `scripts/`, `tests/` | Run local tools, operations, simulations and regression tests |
@@ -66,10 +68,12 @@ runs the suite, recovery stress test and all 100 seeds. See
 [local Swagger instructions](OPERATIONS.md#testing-through-local-swagger)
 for the paired operator interface.
 
-Existing clients can still launch `server.py` and import from `server`,
-`warehouse`, `products`, `accounts`, `access` and `tracing`. Those modules
-re-export the same implementations. No data conversion or new backing
-service is required. Use [the deployment procedure](OPERATIONS.md) to
+Run the server with `make run` or `uv run --locked python main.py`.
+Import `Application` from `app`, `Warehouse` from `services.warehouse`,
+`PRODUCTS` from `constants.warehouse.product`, `Accounts` from `services.accounts`,
+`Access` from `middlewares.access` and tracing helpers from `utilities.tracing`.
+Regenerate the design note with `uv run --with reportlab python -m scripts.design_note design-note.pdf`.
+Use [the deployment procedure](OPERATIONS.md) to
 install the complete package tree in the supervised service directory.
 
 ### Testing individual layers
@@ -101,7 +105,7 @@ From the project directory, with [uv](https://docs.astral.sh/uv/) and Python 3.1
 to 3.14 available:
 
 ```sh
-uv run --locked python demo.py
+uv run --locked python -m scripts.demo
 ```
 
 The first run installs pinned DuckDB and its matching TPC-H extension, generates
@@ -187,9 +191,14 @@ development uses a process-local key unsuitable for separate clients.
 The local Alpha supervisor provisions the paired Swagger proxy automatically.
 
 `request.state.request_context` starts as `PreRequestContext`. After authentication,
-`PostRequestContext` adds trusted user fields. IDs unavailable to service accounts
-can be null. Both DTOs and logs use worker-specific `hmac-…` digests for the device
-ID and optional retry key. These digests cannot be used as device credentials.
+`PostRequestContext` adds trusted user fields. Logs use `urn`, `reference_urn`,
+`user_urn`, `user_type_code` and `tenant_urn`. Fields ending in `_id` stay
+out of log bindings.
+Alpha uses the verified role as `user_type_code` and sets `tenant_urn` to the
+authenticated `user_urn`.
+Service accounts can have null IDs. Both DTOs and logs use worker-specific
+`hmac-…` digests for the device ID and optional retry key.
+These digests cannot be used as device credentials.
 Use the transaction URN for tracing. Keep secrets out of reference IDs.
 
 Only `Idempotency-Key` is recognized for retries. This optional header accepts
@@ -315,7 +324,7 @@ published, so give a first start that long.
 
 `Warehouse.reader()` is the supported consumer interface. Each call opens a
 session that pins a release and exposes product counts and sample rows.
-`demo.py` is a complete example. The SQL in `constants/warehouse/product.py` is trusted: it runs as
+`scripts/demo.py` is a complete example. The SQL in `constants/warehouse/product.py` is trusted: it runs as
 written.
 
 - **Ownership.** A `Warehouse` holds its database file until `close()`. A second

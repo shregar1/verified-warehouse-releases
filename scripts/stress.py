@@ -1,5 +1,4 @@
 """Concurrent warehouse requests with a deterministic failure before publication."""
-
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -8,18 +7,19 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from unittest.mock import patch
 
-from application import create_app
-from demo import REPORT, SHARED
+from app import Application
 from exceptions.warehouse import ContractError
-from orchestrator.warehouse import Warehouse
+from scripts.abstraction import IScript
 from scripts.client import ReferenceClient as TestClient
+from scripts.demo import REPORT, SHARED
+from services.warehouse import Warehouse
 
 
 def operator_client(warehouse):
-    return TestClient(create_app(warehouse, "reader", "operator"), headers={"Authorization": "Bearer operator"})
+    return TestClient(Application(warehouse, "reader", "operator"), headers={"Authorization": "Bearer operator"})
 
 
-class RecoveryStress(unittest.TestCase):
+class RecoveryStress(unittest.TestCase, IScript):
     def read(self):
         response = self.client.get(f"/products/{REPORT}")
         self.assertEqual(response.status_code, 200)

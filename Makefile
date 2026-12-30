@@ -5,7 +5,7 @@ simulation:
 	$(PYTHON) -m scripts.simulation
 
 .PHONY: adversarial
-adversarial:
+adversarial: check-imports
 	$(PYTHON) -m scripts.adversarial
 
 .PHONY: swagger-assets swagger
@@ -27,4 +27,11 @@ test:
 
 simulate: simulation
 
-check: test simulation
+check: check-imports test simulation
+
+.PHONY: check-imports sort-imports
+check-imports:
+	$(PYTHON) scripts/check_imports.py
+
+sort-imports:
+	$(PYTHON) scripts/check_imports.py --fix

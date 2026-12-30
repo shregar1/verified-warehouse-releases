@@ -1,12 +1,10 @@
 """SQLite operations. Credential verification runs outside a write transaction."""
-
 import os
 import sqlite3
 from contextlib import closing, contextmanager
 
 from fastapi import Depends, params
 
-from abstractions.abstraction import ILayer
 from constants.model import Model
 from dependencies.model import ModelDependency
 from dtos.repository.accounts import (
@@ -17,9 +15,10 @@ from dtos.repository.accounts import (
 )
 from migrations.accounts import migrate
 from models.identity import Identity
+from repositories.abstraction import IRepository
 
 
-class AccountRepository(ILayer):
+class AccountRepository(IRepository):
     def __init__(
         self, path, *, model: type[Identity] = Depends(ModelDependency(Model.IDENTITY)), initialize=True
     ):
@@ -40,11 +39,11 @@ class AccountRepository(ILayer):
             db.execute("PRAGMA foreign_keys = ON")
             migrate(db)
 
-    @ILayer.step(__name__, "repository.accounts.principal")
+    @IRepository.step(__name__, "repository.accounts.principal")
     def principal(self, username, role, *args, **kwargs):
         return self.model(username, role, *args, **kwargs)
 
-    @ILayer.step(__name__, "repository.accounts.session")
+    @IRepository.step(__name__, "repository.accounts.session")
     def session(self, key, now):
         row = self.identity(key, now)
         if row is None:
@@ -60,7 +59,7 @@ class AccountRepository(ILayer):
             db.execute("PRAGMA foreign_keys = ON")
             yield db
 
-    @ILayer.step(__name__, "repository.accounts.identity")
+    @IRepository.step(__name__, "repository.accounts.identity")
     def identity(self, key, now) -> SessionIdentity | None:
         with self.connection() as db:
             row = db.execute(
@@ -75,7 +74,7 @@ class AccountRepository(ILayer):
 
         return SessionIdentity(*row) if row else None
 
-    @ILayer.step(__name__, "repository.accounts.create")
+    @IRepository.step(__name__, "repository.accounts.create")
     def create(self, user: InsertUser):
         with self.connection() as db:
             return db.execute(
@@ -87,7 +86,7 @@ class AccountRepository(ILayer):
                 (user.username, user.salt, user.verifier, user.role),
             ).rowcount
 
-    @ILayer.step(__name__, "repository.accounts.credentials")
+    @IRepository.step(__name__, "repository.accounts.credentials")
     def credentials(self, username) -> PasswordRecord | None:
         with self.connection() as db:
             row = db.execute(
@@ -99,7 +98,7 @@ class AccountRepository(ILayer):
 
         return PasswordRecord(user_id=row[0], salt=row[1], verifier=row[2]) if row else None
 
-    @ILayer.step(__name__, "repository.accounts.issue")
+    @IRepository.step(__name__, "repository.accounts.issue")
     def issue(self, session: InsertSession):
         with self.connection() as db:
             db.execute("DELETE FROM sessions WHERE expires <= ?", (session.issued_at,))
@@ -113,22 +112,22 @@ class AccountRepository(ILayer):
                 (session.digest, session.expires_at, session.user_id),
             ).rowcount
 
-    @ILayer.step(__name__, "repository.accounts.remove")
+    @IRepository.step(__name__, "repository.accounts.remove")
     def remove(self, username):
         with self.connection() as db:
             return db.execute("DELETE FROM users WHERE username = ?", (username,)).rowcount
 
-    @ILayer.step(__name__, "repository.accounts.revoke")
+    @IRepository.step(__name__, "repository.accounts.revoke")
     def revoke(self, key):
         with self.connection() as db:
             db.execute("DELETE FROM sessions WHERE digest = ?", (key,))
 
-    @ILayer.step(__name__, "repository.revoked")
+    @IRepository.step(__name__, "repository.revoked")
     def revoked(self, key, now):
         with self.connection() as db:
             return db.execute("SELECT 1 FROM revoked WHERE digest=? AND expires>?", (key, now)).fetchone()
 
-    @ILayer.step(__name__, "repository.block_token")
+    @IRepository.step(__name__, "repository.block_token")
     def block_token(self, key, expires, now):
         with self.connection() as db:
             db.execute("DELETE FROM revoked WHERE expires <= ?", (now,))

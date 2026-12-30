@@ -7,9 +7,10 @@ from dtos.orchestrator.releases import RefreshInput
 from dtos.service.releases import RefreshClaim, RefreshCommand
 from models.release import Release
 from orchestrator.api.v1.releases import RefreshOrchestrator
+from tests.orchestrator.api.v1.abstraction import IV1OrchestratorTest
 
 
-class RefreshOrchestratorTests(TestCase):
+class RefreshOrchestratorTests(IV1OrchestratorTest, TestCase):
     def test_replay_skips_all_mutations(self):
         service = Mock()
         previous = Release("r1", MappingProxyType({"monthly": "v1"}))

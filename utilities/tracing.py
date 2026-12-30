@@ -1,27 +1,16 @@
-"""Compatibility entry points for traced operations with static names."""
-
+"""Shared request logging for standard Python loggers."""
 import logging
 
-from abstractions.abstraction import (
-    ILayer,
-    actor,
-    reference_urn,
-    request_fields,
-    request_id,
-)
-from utilities.log_identity import log_identity
+from abstractions.abstraction import log_fields
+from utilities.abstraction import IUtility
 
 
-class RequestFilter(logging.Filter):
+class RequestFilter(logging.Filter, IUtility):
     def filter(self, record):
-        record.request_id = record.urn = getattr(record, "urn", request_id.get())
-        record.reference_id = record.reference_urn = getattr(record, "reference_id", reference_urn.get()) or "-"
-        for field in ("idempotency_key", "device_fingerprint"):
-            setattr(record, field, getattr(record, field, None) or log_identity(field, request_fields.get().get(field)))
-        for field in ("user_id", "user_urn", "user_type_id"):
-            setattr(record, field, getattr(record, field, None) or getattr(actor.get(),field,None) or "-")
+        for name, value in log_fields().items():
+            record.__dict__.setdefault(name, value)
         return True
 
 
 def stage(logger, operation):
-    return ILayer.step(logger.name, operation)
+    return IUtility.step(logger.name, operation)

@@ -86,11 +86,16 @@ The existing DuckDB, SQLite and credential files stay outside `app/`.
 
 ```sh
 umask 077
+# Keep the old code for rollback and avoid leaving removed modules in app.
+if [ -d "$root/app" ]; then
+  previous=$(mktemp -d "$root/previous.XXXXXX") || exit 1
+  mv "$root/app" "$previous/app" || exit 1
+fi
 mkdir -p "$root/app"
-git archive HEAD -- main.py application.py startup.py server.py accounts.py access.py \
-  warehouse.py products.py tracing.py pyproject.toml uv.lock abstractions configurations \
+git archive HEAD -- main.py app.py startup.py \
+  pyproject.toml uv.lock abstractions configurations \
   constants controllers decorators dependencies dtos exceptions factories middlewares migrations \
-  models orchestrator repositories services utilities scripts/__init__.py scripts/operate.py scripts/watchdog.py \
+  models orchestrator repositories services utilities scripts/__init__.py scripts/abstraction.py scripts/operate.py scripts/watchdog.py \
   | tar -xf - -C "$root/app"
 (cd "$root/app" && uv sync --locked --no-dev --python 3.14)
 (cd "$root/app" && .venv/bin/python main.py --help)
@@ -266,7 +271,7 @@ worker stopped and the usual scale of 1, run this once.
 .venv/bin/python - <<'PY'
 from contextlib import closing
 from pathlib import Path
-from orchestrator.warehouse import Warehouse
+from services.warehouse import Warehouse
 from repositories.accounts import AccountRepository
 path = Path("../data/warehouse.duckdb").resolve()
 assert path.is_file() and Path(str(path)+".auth.sqlite3").is_file()

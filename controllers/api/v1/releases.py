@@ -1,55 +1,46 @@
 from fastapi import Response
 
-from abstractions.controller import ControllerLayer
-from decorators.access import Role, access
+from constants.api.definition import APIDefinition
+from controllers.api.v1.abstraction import IV1Controller
+from decorators.api import api
+from decorators.timer import timer
 from dtos.orchestrator.releases import ProductInput, RefreshInput
 from dtos.request.refresh import Refresh
 
 
-@access(Role.PUBLIC)
-class HealthController(ControllerLayer):
-    path = "/health"
-    name = "health"
-
+class HealthController(IV1Controller):
+    @api(APIDefinition.HEALTH)
+    @timer("controller")
     def handle(self):
         return self.orchestrator.execute()
 
 
-@access(Role.READER)
-class ReleaseFetchController(ControllerLayer):
-    path = "/release"
-    name = "release"
-
+class ReleaseFetchController(IV1Controller):
+    @api(APIDefinition.RELEASE)
+    @timer("controller")
     def handle(self):
         return self.orchestrator.execute()
 
 
-@access(Role.READER)
-class ProductsController(ControllerLayer):
-    path = "/products"
-    name = "products"
-
+class ProductsController(IV1Controller):
+    @api(APIDefinition.PRODUCTS)
+    @timer("controller")
     def handle(self):
         return self.orchestrator.execute()
 
 
-@access(Role.READER)
-class ProductController(ControllerLayer):
-    path = "/products/{name}"
-    name = "product"
-
+class ProductController(IV1Controller):
+    @api(APIDefinition.PRODUCT)
+    @timer("controller")
     def handle(self, name: str):
         return self.orchestrator.execute(ProductInput(name=name))
 
 
-@access(Role.OPERATOR)
-class RefreshController(ControllerLayer):
-    path = "/refresh"
-    name = "refresh"
-    methods = ("POST",)
-
+class RefreshController(IV1Controller):
+    @api(APIDefinition.REFRESH)
+    @timer("controller")
     def handle(self, body: Refresh, response: Response):
         result = self.orchestrator.execute(RefreshInput(products=tuple(body.products)))
-        if self.idempotency_key:
+        if self.request_idempotency_key:
             response.headers["Idempotency-Replayed"] = str(result.replayed).lower()
         return result.release

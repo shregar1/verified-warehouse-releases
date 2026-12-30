@@ -3,9 +3,10 @@ from collections import deque
 from threading import Lock
 
 from exceptions import app
+from utilities.abstraction import IUtility
 
 
-class Budget:
+class Budget(IUtility):
     """Bounded rolling minute, shared across connections and independent of client IP."""
 
     def __init__(self, limit, clock):
@@ -25,7 +26,7 @@ class Budget:
             self.times.append(now)
 
 
-class PrincipalBudget:
+class PrincipalBudget(IUtility):
     """Charge peer, user and global quotas together. Storage is bounded by the global limit."""
 
     def __init__(self, clock, limit=300, named_limit=100):

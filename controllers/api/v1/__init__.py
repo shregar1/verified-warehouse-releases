@@ -1,3 +1,4 @@
+from controllers.api.v1.abstraction import IV1Controller
 from controllers.api.v1.accounts import (
     CreateController,
     IdentityController,
@@ -25,3 +26,5 @@ CONTROLLERS = (
     ProductController,
     RefreshController,
 )
+
+__all__ = ["CONTROLLERS", "IV1Controller"]

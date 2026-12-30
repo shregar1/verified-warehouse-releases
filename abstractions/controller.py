@@ -9,18 +9,27 @@ from fastapi import APIRouter, Depends
 from abstractions.abstraction import ILayer, reference_urn
 from controllers.responses import success
 from dependencies.orchestrator import OrchestratorDependency
+from dtos.request.abstraction import IRequestDTO
 from dtos.response.envelope import Envelope
-from dtos.response.payloads import PAYLOADS
 from exceptions.app import ApplicationError
 from exceptions.http import ControllerError
 from utilities.privacy import sanitize
 
 
 class ControllerLayer(ILayer):
-    path: str
-    name: str
-    methods = ("GET",)
-    status_code = 200
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        handle = vars(cls).get("handle")
+        if handle is None:
+            return
+        if not hasattr(handle, "__api__"):
+            raise ValueError(f"Missing API definition for {cls.__name__}")
+        cls.definition, cls.dependencies = handle.__api__
+        cls.path = cls.definition.url
+        cls.name = cls.definition.operation_id
+        cls.methods = (cls.definition.method,)
+        cls.status_code = cls.definition.status_code
+        cls.access_role = cls.definition.role
 
     def __init__(self, orchestrator):
         self.orchestrator = orchestrator
@@ -35,17 +44,32 @@ class ControllerLayer(ILayer):
         # endpoint keeps DuckDB and password hashing off the event loop.
         def endpoint(*, _orchestrator, **kwargs):
             _controller = cls(_orchestrator)
-            with _controller.step(__name__, f"controller.{cls.name}"):
-                try:
-                    data = sanitize(_controller.handle(**kwargs), cls.name)
-                    return success(cls.name, data, _controller.urn, reference_urn.get())
-                except ApplicationError as error:
-                    raise ControllerError(error) from error
+            try:
+                data = sanitize(_controller.handle(**kwargs), cls.name)
+                return success(
+                    cls.name, data, _controller.request_urn, reference_urn.get()
+                )
+            except ApplicationError as error:
+                raise ControllerError(error) from error
 
         signature = inspect.signature(cls.handle, eval_str=True)
         params = list(signature.parameters.values())[1:]
+        bodies = [
+            p.annotation
+            for p in params
+            if isinstance(p.annotation, type) and issubclass(p.annotation, IRequestDTO)
+        ]
+        expected = cls.definition.request_model
+        if bodies != ([expected] if expected else []):
+            raise ValueError(f"Request DTO mismatch for {cls.name}")
         provider = OrchestratorDependency(cls.name).provider()
-        params.append(inspect.Parameter("_orchestrator", inspect.Parameter.KEYWORD_ONLY, default=Depends(provider)))
+        params.append(
+            inspect.Parameter(
+                "_orchestrator",
+                inspect.Parameter.KEYWORD_ONLY,
+                default=Depends(provider),
+            )
+        )
         endpoint.__signature__ = signature.replace(parameters=params)
         router.add_api_route(
             cls.path,
@@ -53,7 +77,8 @@ class ControllerLayer(ILayer):
             methods=list(cls.methods),
             status_code=cls.status_code,
             name=cls.name,
-            response_model=Envelope[PAYLOADS[cls.name]],
+            response_model=cls.definition.response_model,
+            dependencies=cls.dependencies,
             responses={
                 code: {"model": Envelope[dict]}
                 for code in (400, 401, 403, 404, 408, 409, 413, 422, 429, 500, 503)

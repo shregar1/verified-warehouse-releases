@@ -1,4 +1,5 @@
 import io
+import main
 import os
 import re
 import secrets
@@ -13,26 +14,26 @@ from threading import Event, Thread, Timer
 from unittest.mock import ANY, patch
 from urllib.request import Request, urlopen
 
-import main as server
-from application import create_app
+from app import Application
 from constants.warehouse.product import PRODUCTS
-from demo import REPORT, SHARED
 from exceptions.warehouse import ContractError, StaleRelease
-from orchestrator.warehouse import Warehouse
 from scripts.client import ReferenceClient as TestClient
-from utilities.hmac import KEY_ENV, DeviceHMAC
+from scripts.demo import REPORT, SHARED
+from services.warehouse import Warehouse
+from tests.controllers.api.v1.abstraction import IV1ControllerTest
+from utilities.hmac import DeviceHMAC, KEY_ENV
 
 HERE = Path(__file__).resolve().parents[4]
 
 
-class ServerTests(unittest.TestCase):
+class ServerTests(IV1ControllerTest, unittest.TestCase):
     def setUp(self):
         scratch = TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.path = Path(scratch.name) / "test.duckdb"
         self.warehouse = Warehouse(self.path, 0.01)
         self.addCleanup(lambda: self.warehouse.close())
-        self.client = TestClient(create_app(self.warehouse, "reader", "operator"),
+        self.client = TestClient(Application(self.warehouse, "reader", "operator"),
                                  headers={"Authorization": "Bearer operator"})
 
     def test_serves_nothing_before_the_first_release_then_reads_and_refreshes(self):
@@ -125,7 +126,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
 
     def test_token_guards_everything_but_health(self):
-        app = create_app(self.warehouse, token="s3cr\u00e9t", operator_token="operator")
+        app = Application(self.warehouse, token="s3cr\u00e9t", operator_token="operator")
         client = TestClient(app, client=("127.0.0.1", 50000))  # as from a proxy on this machine
         health = client.get("/health")
         self.assertEqual(health.json()["data"], {"status": "ok"})
@@ -147,7 +148,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(client.post("/refresh", headers=allowed, json={}).status_code, 403)
         self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
         self.assertEqual(client.get("/release", headers=allowed).status_code, 200)
-        odd = TestClient(create_app(self.warehouse, token="\udce9"))  # how os.environ holds a byte that is not UTF-8
+        odd = TestClient(Application(self.warehouse, token="\udce9"))  # how os.environ holds a byte that is not UTF-8
         self.assertEqual(odd.get("/health").status_code, 200)
 
     def test_refuses_to_listen_without_a_token(self):
@@ -155,14 +156,14 @@ class ServerTests(unittest.TestCase):
             errors = io.StringIO()
             with (
                 self.subTest(host=host),
-                patch.object(sys, "argv", ["server.py", "--host", host]),
+                patch.object(sys, "argv", ["main.py", "--host", host]),
                 patch.dict(os.environ, environment, clear=True),
-                patch.object(server, "Warehouse") as opened,
-                patch.object(server.uvicorn, "run"),  # a regression must fail here, not start listening
+                patch.object(main, "Warehouse") as opened,
+                patch.object(main.uvicorn, "run"),  # a regression must fail here, not start listening
                 redirect_stderr(errors),
                 self.assertRaises(SystemExit),
             ):
-                server.main()
+                main.main()
             opened.assert_not_called()
             self.assertIn("WAREHOUSE_TOKEN", errors.getvalue())
 
@@ -175,7 +176,7 @@ class ServerTests(unittest.TestCase):
     def test_process_publishes_serves_and_stops_on_sigterm(self):
         self.warehouse.build(self.warehouse.active(), ())  # an earlier start that died before publishing
         self.warehouse.close()
-        command = [sys.executable, "server.py", "--db", str(self.path), "--scale", "0.01", "--port", "0"]
+        command = [sys.executable, "main.py", "--db", str(self.path), "--scale", "0.01", "--port", "0"]
         # no_proxy: urlopen would send its request to a proxy that this machine has configured.
         self.enterContext(patch.dict(os.environ, {KEY_ENV: secrets.token_hex(32), "WAREHOUSE_TOKEN": "read-test", "WAREHOUSE_OPERATOR_TOKEN": "", "WEB_CONCURRENCY": "4", "no_proxy": "*"}))
         log = ""
@@ -200,13 +201,13 @@ class ServerTests(unittest.TestCase):
             self.addCleanup(signal.signal, stop, signal.getsignal(stop))
         folder = self.path.with_name("new")
         with (
-            patch.object(sys, "argv", ["server.py", "--db", f"{folder}/x", "--host", "localhost", "--port", "8001"]),
+            patch.object(sys, "argv", ["main.py", "--db", f"{folder}/x", "--host", "localhost", "--port", "8001"]),
             patch.dict(os.environ, {"WAREHOUSE_TOKEN": token, "WAREHOUSE_OPERATOR_TOKEN": ""}),
-            patch.object(server, "Warehouse", return_value=self.warehouse),
+            patch.object(main, "Warehouse", return_value=self.warehouse),
             patch("main.configure_logging"),
-            patch.object(server.uvicorn, "run", side_effect=serve) as served,
+            patch.object(main.uvicorn, "run", side_effect=serve) as served,
         ):
-            server.main()
+            main.main()
         served.assert_called_once_with(ANY, host="localhost", port=8001, workers=1, limit_concurrency=64, access_log=False, proxy_headers=False)
         self.assertTrue(folder.exists())  # a fresh checkout has no .demo either
         self.warehouse.active()  # left open: closing it under a refresh that a second Ctrl-C outran would hang

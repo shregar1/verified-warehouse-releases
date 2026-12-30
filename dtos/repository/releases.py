@@ -1,10 +1,10 @@
 from dataclasses import dataclass
 
-from dtos.abstraction import IDTO
+from dtos.repository.abstraction import IRepositoryDTO
 from models.release import Release
 
 
-class ReplayKey(IDTO):
+class ReplayKey(IRepositoryDTO):
     scope_hash: str
     request_hash: str
 

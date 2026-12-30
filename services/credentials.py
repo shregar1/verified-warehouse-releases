@@ -1,5 +1,4 @@
 """Pinned JWT verification and Lattice-compatible encrypted JSON requests."""
-
 import base64
 import json
 import os
@@ -7,16 +6,16 @@ import re
 from pathlib import Path
 from time import time
 
-from abstractions.abstraction import ILayer
 from exceptions import app
+from services.abstraction import IService
 from services.accounts import SESSION_SECONDS, digest
 
 
-class CredentialsPolicy(ILayer):
+class CredentialsPolicy(IService):
     public_key = None
     private_key = None
 
-    @ILayer.step(__name__, "identity.configure")
+    @IService.step(__name__, "identity.configure")
     def __init__(self):
         issuer = os.getenv("WAREHOUSE_JWT_ISSUER")
         audience = os.getenv("WAREHOUSE_JWT_AUDIENCE")
@@ -44,7 +43,7 @@ class CredentialsPolicy(ILayer):
             ):
                 raise ValueError("Expected P-256 private key")
 
-    @ILayer.step(__name__, "identity.jwt")
+    @IService.step(__name__, "identity.jwt")
     def identify(self, token, repository):
         import jwt
 
@@ -74,7 +73,7 @@ class CredentialsPolicy(ILayer):
         # External tokens never grant write access to the warehouse.
         return repository.principal(claims["sub"], "reader", key, claims["exp"])
 
-    @ILayer.step(__name__, "request.decrypt")
+    @IService.step(__name__, "request.decrypt")
     def decrypt(self, raw, headers):
         from cryptography.exceptions import InvalidTag, UnsupportedAlgorithm
         from cryptography.hazmat.primitives import hashes, serialization

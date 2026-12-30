@@ -1,5 +1,4 @@
 """Bind validated correlation values before authentication or body parsing."""
-
 import logging
 from contextlib import contextmanager
 from uuid import uuid4
@@ -8,7 +7,6 @@ from fastapi import HTTPException
 from starlette.datastructures import Headers, MutableHeaders
 
 from abstractions.abstraction import (
-    ILayer,
     actor,
     reference_urn,
     request_fields,
@@ -17,6 +15,7 @@ from abstractions.abstraction import (
 from constants.request_headers import correlation_headers, verified_headers
 from controllers.responses import failure
 from dtos.middleware.request_context import PreRequestContext
+from middlewares.request.abstraction import IRequestMiddleware
 from middlewares.security import security_headers
 from utilities.hmac import DeviceHMAC
 
@@ -40,7 +39,7 @@ def bind_context(state):
         request_id.reset(transaction_token)
 
 
-class RequestContextMiddleware(ILayer):
+class RequestContextMiddleware(IRequestMiddleware):
     def __init__(self, app, *, signer: DeviceHMAC):
         self.app = app
         self.signer = signer

@@ -3,11 +3,12 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from demo import REPORT, SHARED
+from scripts.demo import REPORT, SHARED
 from scripts.simulation import SimulationRunner, refreshes, simulation_client
+from tests.scripts.abstraction import IScriptTest
 
 
-class SimulationTests(unittest.TestCase):
+class SimulationTests(IScriptTest, unittest.TestCase):
     def test_seed_replays_generated_targets(self):
         cases = list(refreshes("42"))
         self.assertEqual(cases, list(refreshes("42")))

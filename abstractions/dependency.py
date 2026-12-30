@@ -8,8 +8,14 @@ from threading import RLock
 
 from fastapi import params
 
+from abstractions.abstraction import ILayer
 
-class RequestDependencies:
+
+class DependencyLayer(ILayer):
+    """Resolve dependencies within the active request scope."""
+
+
+class RequestDependencies(DependencyLayer):
     def __init__(self, overrides):
         self.overrides = overrides
         self.values = {}
