@@ -28,8 +28,8 @@ def install():
             "KeepAlive": True,
             "ThrottleInterval": 20,
             "ExitTimeOut": 105,
-            "StandardOutPath": str(root / "logs/service.log"),
-            "StandardErrorPath": str(root / "logs/service.log"),
+            "StandardOutPath": str(root / "logs/bootstrap.log"),
+            "StandardErrorPath": str(root / "logs/bootstrap.log"),
         }, stream)
     subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(agent)], check=True)
 

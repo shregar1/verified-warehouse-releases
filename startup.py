@@ -1,6 +1,9 @@
 import logging
+import os
+from pathlib import Path
 
 from abstractions.abstraction import ILayer, configure_layer_logging
+from utilities.operational_logs import private_log
 from utilities.tracing import RequestFilter
 
 
@@ -14,7 +17,8 @@ def configure_logging():
         return True
 
     logging.getLogger("uvicorn.error").addFilter(redact_exception)
-    handler = logging.StreamHandler()
+    target = os.getenv("WAREHOUSE_SERVICE_LOG")
+    handler = private_log(Path(target)) if target else logging.StreamHandler()
     handler.addFilter(RequestFilter())
     logging.basicConfig(
         level=logging.INFO,

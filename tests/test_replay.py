@@ -35,6 +35,23 @@ class ReplayTests(unittest.TestCase):
             headers={"Idempotency-Key": key},
         )
 
+    def test_operator_isolation(self):
+        ids = []
+        for name in ("operator.one", "operator.two"):
+            user = {"username": name, "password": "local test only!"}
+            created = self.client.post("/auth/users", json={**user, "role": "operator"})
+            self.assertEqual(created.status_code, 201, created.text)
+            login = self.client.post("/auth/login", json=user)
+            token = login.json()["data"]["access_token"]
+            headers = {"Authorization": "Bearer " + token, "Idempotency-Key": "shared"}
+            first = self.client.post("/refresh", json={}, headers=headers)
+            self.assertEqual(first.headers["Idempotency-Replayed"], "false")
+            ids.append(first.json()["data"]["id"])
+            retry = self.client.post("/refresh", json={}, headers=headers)
+            self.assertEqual(retry.json()["data"]["id"], ids[-1])
+            self.assertEqual(retry.headers["Idempotency-Replayed"], "true")
+        self.assertNotEqual(*ids)
+
     def test_durable_refresh(self):
         self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
         first = self.refresh([REPORT])

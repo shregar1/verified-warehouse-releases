@@ -96,6 +96,8 @@ class RequestContextTests(TestCase):
             self.assertEqual(r.headers["x-transaction-id"], r.json()["transactionUrn"])
 
     def test_worker_and_factory_logs(self):
+        from utilities.log_identity import log_identity
+
         configure_layer_logging()
         events = []
         sink = logger.add(lambda msg: events.append(msg.record))
@@ -122,5 +124,5 @@ class RequestContextTests(TestCase):
         for e in events:
             self.assertEqual(
                 [e["extra"][k] for k in ("reference_id", "idempotency_key", "device_fingerprint")],
-                ["ref-1", "retry-1", "device-1"],
+                ["ref-1", log_identity("idempotency_key", "retry-1"), log_identity("device_fingerprint", "device-1")],
             )

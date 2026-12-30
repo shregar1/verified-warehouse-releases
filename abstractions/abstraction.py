@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from loguru import logger
 
+from utilities.log_identity import log_identity
+
 request_id = ContextVar("request_id", default="-")
 reference_urn = ContextVar("reference_urn", default=None)
 request_fields = ContextVar("request_fields", default={})
@@ -77,8 +79,8 @@ class ILayer(ABC):
         identity = actor.get()
         return logger.bind(
             urn=request_id.get(),
-            idempotency_key=request_fields.get().get("idempotency_key"),
-            device_fingerprint=request_fields.get().get("device_fingerprint"),
+            idempotency_key=log_identity("idempotency_key", request_fields.get().get("idempotency_key")),
+            device_fingerprint=log_identity("device_fingerprint", request_fields.get().get("device_fingerprint")),
             reference_id=reference_urn.get(),
             reference_urn=reference_urn.get(),
             user_id=getattr(identity, "user_id", None),

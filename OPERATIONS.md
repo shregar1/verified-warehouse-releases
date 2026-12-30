@@ -27,6 +27,24 @@ After a failure it retries every ten seconds. Three consecutive failures cause
 a restart. Child exit also causes launchd to restart the supervisor. Logs and
 status are local. No external paging service has been configured.
 
+## Service logs and independent health checks
+
+The supervised worker writes to `logs/service.log` and its supervisor writes to
+`logs/supervisor.log`. Each rotates at 32 MiB with six prior files. The logs
+are owner-only. New launch agents reserve `logs/bootstrap.log` for startup
+output on stdout and stderr. Existing installations should point those two
+streams away from `service.log` before enabling rotation. Previously written
+records can contain unmasked values. Existing files are not rewritten.
+
+Run `.venv/bin/python -m scripts.watchdog` independently every minute. It exits
+nonzero for a missing or unreadable status, a timestamp in the future or over
+180 seconds old, a missing release, a failed readiness check, or less than
+2 GiB free. Override the root with `ALPHA_ROOT` and the disk threshold with
+`ALPHA_MIN_FREE_BYTES`. With `ALPHA_HEARTBEAT_URL` configured, only a healthy
+check sends an empty HTTPS POST. Use a private environment file for the URL.
+Configure the recipient to alert on missed heartbeats, including when the
+machine is down. Without a recipient the command checks local health only.
+
 ## Credentials and startup
 
 The private `credentials.json` contains two distinct random 256-bit service
@@ -70,7 +88,7 @@ mkdir -p "$root/app"
 git archive HEAD -- main.py application.py startup.py server.py accounts.py access.py \
   warehouse.py products.py tracing.py pyproject.toml uv.lock abstractions configurations \
   constants controllers decorators dependencies dtos exceptions factories middlewares migrations \
-  models orchestrator repositories services utilities scripts/__init__.py scripts/operate.py \
+  models orchestrator repositories services utilities scripts/__init__.py scripts/operate.py scripts/watchdog.py \
   | tar -xf - -C "$root/app"
 (cd "$root/app" && uv sync --locked --no-dev --python 3.14)
 (cd "$root/app" && .venv/bin/python main.py --help)

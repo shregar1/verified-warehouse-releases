@@ -23,6 +23,7 @@ import duckdb
 
 from configurations.auth import service_tokens
 from configurations.transport import local_tls
+from utilities.operational_logs import private_log
 
 DB = "warehouse.duckdb"
 AUTH = DB + ".auth.sqlite3"
@@ -162,7 +163,12 @@ def supervise(root):
             return
         child = subprocess.Popen(
             [sys.executable, "main.py", "--db", str(db), "--host", "127.0.0.1", "--port", "8000"],
-            env={**os.environ, "WAREHOUSE_TOKEN": reader, "WAREHOUSE_OPERATOR_TOKEN": operator},
+            env={
+                **os.environ,
+                "WAREHOUSE_TOKEN": reader,
+                "WAREHOUSE_OPERATOR_TOKEN": operator,
+                "WAREHOUSE_SERVICE_LOG": str(root / "logs/service.log"),
+            },
         )
         try:
             failures = 0
@@ -202,8 +208,12 @@ def supervise(root):
 
 if __name__ == "__main__":
     os.umask(0o077)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     root = Path.cwd().parent
+    logging.basicConfig(
+        level=logging.INFO,
+        handlers=[private_log(root / "logs/supervisor.log")],
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
     with (root / "supervisor.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         supervise(root)

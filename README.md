@@ -141,8 +141,10 @@ in `X-Transaction-ID` and `X-Transaction-URN`. Both `X-Reference-ID` and
 `X-Reference-URN` echo the validated client reference. Rejected references
 produce empty reference headers.
 
-Optional `Idempotency-Key` and `X-Device-Fingerprint` values are logged for
-correlation. Use opaque identifiers of up to 255 characters from
+The optional `Idempotency-Key` and `X-Device-Fingerprint` remain available in
+request state. Logs contain process-specific keyed digests of these fields.
+Digests rotate at worker restart. Use the transaction URN or reference ID for
+cross-worker tracing. Avoid copying either raw value into a reference ID. Use opaque identifiers of up to 255 characters from
 `A-Z a-z 0-9 : . _ ~ + / = -` without spaces. Keep credentials and personal
 data out of these fields. Only `Idempotency-Key` is recognized for retries.
 
