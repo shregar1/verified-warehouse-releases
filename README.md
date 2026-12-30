@@ -56,13 +56,12 @@ rebuilds all four. An empty target list can publish a new release that reuses ev
 
 ## Run the demo
 
-Use Python 3.11–3.14 and [uv](https://docs.astral.sh/uv/) from the repository root. The small demo
-runs locally without a server or external database. Initial setup may download dependencies and the
-DuckDB TPC-H extension.
+With Python 3.11–3.14 and [uv](https://docs.astral.sh/uv/) installed, run this command from the
+repository root. It generates synthetic TPC-H data at scale factor 1 in DuckDB and runs the full
+release workflow locally. The first run may download dependencies and the DuckDB TPC-H extension.
 
 ```sh
-uv sync --locked
-uv run --locked python -m scripts.demo --db .demo/quickstart.duckdb --scale 0.01
+uv run --locked python -m scripts.demo
 ```
 
 The [demo](scripts/demo.py) deliberately races two publications. Read the log in this order.
@@ -80,6 +79,12 @@ space for source tables, record metadata, staged products and checkpoints, plus 
 Reusing a path reuses its snapshot. Choose a new file when changing scale, and give the server a
 separate file if it runs alongside the demo.
 
+For a faster run on a smaller dataset, use a separate database at scale factor 0.01.
+
+```sh
+uv run --locked python -m scripts.demo --db .demo/quickstart.duckdb --scale 0.01
+```
+
 ## Database canvas
 
 Alpha's combined model links five feature canvases in Rela. The 24 logical tables have 243 columns
@@ -87,35 +92,91 @@ and 26 relationships. The two SQLite foreign keys enforce account relationships.
 source joins, product inputs and references stored in JSON. Physical artifact counts change as
 Alpha builds and retires versions.
 
-[![Alpha’s linked database canvas in Rela with all 24 tables and 26 relationships](docs/alpha-db-combined-dark.jpg)](docs/alpha-db-combined-dark.jpg)
+The screenshots follow your GitHub theme. Use the **Light** and **Dark** links below each view to open
+the full-size images.
 
-[Full-size combined canvas](docs/alpha-db-combined-dark.jpg) · [Browse all five features](docs/alpha-canvases.md#database-views)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-db-combined-dark.jpg">
+  <img src="docs/alpha-db-combined-light.jpg" alt="All 24 Alpha tables and their 26 relationships across the five database features in Rela" width="100%">
+</picture>
 
-Select a feature in the first column to open its full-resolution screenshot.
+Full size · [Light](docs/alpha-db-combined-light.jpg) · [Dark](docs/alpha-db-combined-dark.jpg) · [Canvas gallery](docs/alpha-canvases.md#database-views)
 
 | Feature | Contents | How to read the links |
 | --- | --- | --- |
-| [TPC-H sources](docs/alpha-db-sources-dark.jpg) | Eight DuckDB source tables | Sales joins order lines to orders, customers, nations and regions. |
-| [Publication](docs/alpha-db-publication-dark.jpg) | `source_snapshot`, `verified_artifact`, `release`, `active_release`, `refresh_replay` | Slot 1 identifies the active release. Its manifest maps each product to a verified table. Replay records retain the original release ID and manifest. |
-| [Data products](docs/alpha-db-products-dark.jpg) | Four families of immutable artifacts | Each verification record captures the source, contract, input artifact IDs and checks. A candidate exists in memory until publication. |
-| [Accounts](docs/alpha-db-accounts-dark.jpg) | SQLite `user_type_lk`, `users`, `sessions`, `revoked` in `<db>.auth.sqlite3` | Users reference a role. Sessions reference a user and are deleted with that user. External token revocations expire separately. |
-| [Optional controls](docs/alpha-db-controls-dark.jpg) | PostgreSQL `public.alpha_audit`, MongoDB `blacklist`, Redis quota counters | These support audit, blocking and shared rate limits. The demo needs none of them. |
+| [TPC-H sources](#tpc-h-sources) | Eight DuckDB source tables | Sales joins order lines to orders, customers, nations and regions. |
+| [Data products](#data-products) | Four families of immutable artifacts | Each verification record captures the source, contract, input artifact IDs and checks. A candidate exists in memory until publication. |
+| [Publication](#publication-and-replay) | `source_snapshot`, `verified_artifact`, `release`, `active_release`, `refresh_replay` | Slot 1 identifies the active release. Its manifest maps each product to a verified table. Replay records retain the original release ID and manifest. |
+| [Accounts](#accounts-and-sessions) | SQLite `user_type_lk`, `users`, `sessions`, `revoked` in `<db>.auth.sqlite3` | Users reference a role. Sessions reference a user and are deleted with that user. External token revocations expire separately. |
+| [Optional controls](#optional-controls) | PostgreSQL `public.alpha_audit`, MongoDB `blacklist`, Redis quota counters | These support audit, blocking and shared rate limits. The demo needs none of them. |
 
 The [record migration](migrations/records.py) defines `urn`, `created_at`, `updated_at`, `is_deleted`
 and `metadata`. The product API exposes the business columns. See the [catalog repository](repositories/warehouse/catalog.py)
 for the representation of releases and [models](models/) for the objects used in Python.
 
+### TPC-H sources
+
+Follow `lineitem` through `orders` and `customer` to see how Sales assigns a region to each order.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-db-sources-dark.jpg">
+  <img src="docs/alpha-db-sources-light.jpg" alt="The eight TPC-H tables with joins from line items to orders, customers, suppliers and parts" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-db-sources-light.jpg) · [Dark](docs/alpha-db-sources-dark.jpg)
+
+### Data products
+
+The shared line model feeds two daily products. Reporting joins their totals by calendar month.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-db-products-dark.jpg">
+  <img src="docs/alpha-db-products-light.jpg" alt="The shared line model feeding Sales and Fulfillment, with both daily products feeding the monthly summary" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-db-products-light.jpg) · [Dark](docs/alpha-db-products-dark.jpg)
+
+### Publication and replay
+
+Follow the active release pointer to its manifest. A replay can still return the original manifest after a newer release goes live.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-db-publication-dark.jpg">
+  <img src="docs/alpha-db-publication-light.jpg" alt="The active release pointer, release manifest, verified artifacts, source snapshot and replay records" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-db-publication-light.jpg) · [Dark](docs/alpha-db-publication-dark.jpg)
+
+### Accounts and sessions
+
+A user has one role and can have multiple sessions. Deleting the user removes those sessions.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-db-accounts-dark.jpg">
+  <img src="docs/alpha-db-accounts-light.jpg" alt="SQLite users linked to roles and sessions, with a separate table for revoked tokens" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-db-accounts-light.jpg) · [Dark](docs/alpha-db-accounts-dark.jpg)
+
+### Optional controls
+
+The three stores operate independently. Alpha can run the local demo without any of them.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-db-controls-dark.jpg">
+  <img src="docs/alpha-db-controls-light.jpg" alt="PostgreSQL audit records, MongoDB blocklist entries and Redis rate limits" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-db-controls-light.jpg) · [Dark](docs/alpha-db-controls-dark.jpg)
+
 ## API canvas
 
-The **Alpha API** collection groups ten requests under Accounts and Warehouse. Rela displays eight
-requests per map page. The second page below shows how a reader checks the active release and an
-operator publishes a new one.
+The **Alpha API** collection groups ten requests under Accounts and Warehouse. Rela shows up to
+eight requests per page.
 
-[![Alpha API in Rela with both request folders and the GET release and POST refresh nodes](docs/alpha-api-releases-dark.jpg)](docs/alpha-api-releases-dark.jpg)
+**Combined map** · [Requests 1–8](#collection-overview) · [Requests 9–10](#release-operations)
 
-**Combined map** · [Requests 1–8](docs/alpha-api-map-dark.jpg) · [Requests 9–10](docs/alpha-api-releases-dark.jpg)
-
-**Feature maps** · [Accounts](docs/alpha-api-accounts-dark.jpg) · [Warehouse](docs/alpha-api-warehouse-dark.jpg) · [Request editor](docs/alpha-api-request-dark.jpg)
+**Feature maps** · [Accounts](#accounts-api) · [Warehouse](#warehouse-api) · [Request editor](#refresh-request-and-response)
 
 Every operation requires `X-Reference-ID` and `X-Device-Fingerprint`, including health and login.
 Protected calls also require `Authorization: Bearer <token>`. Operators have reader access.
@@ -140,6 +201,61 @@ use one [Python reader](#use-it-from-python) when several reads must agree.
 
 The [operation definitions](constants/api/definition/) together with the [request](dtos/request/)
 and [response](dtos/response/) schemas specify the wire format.
+
+### Collection overview
+
+The first page shows requests 1–8, covering all five account operations, health, the product catalog and product samples.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-api-map-dark.jpg">
+  <img src="docs/alpha-api-map-light.jpg" alt="Requests 1–8 in Rela, covering the five account operations, health, product catalog and product sample" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-api-map-light.jpg) · [Dark](docs/alpha-api-map-dark.jpg)
+
+### Release operations
+
+Requests 9–10 show how a reader checks the active release and how an operator publishes a new one.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-api-releases-dark.jpg">
+  <img src="docs/alpha-api-releases-light.jpg" alt="Requests 9–10 in Rela, showing GET /release and POST /refresh" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-api-releases-light.jpg) · [Dark](docs/alpha-api-releases-dark.jpg)
+
+### Accounts API
+
+Operators manage users. Each user can sign in, check their identity and sign out.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-api-accounts-dark.jpg">
+  <img src="docs/alpha-api-accounts-light.jpg" alt="The five account requests for creating and removing users, signing in, checking identity and signing out" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-api-accounts-light.jpg) · [Dark](docs/alpha-api-accounts-dark.jpg)
+
+### Warehouse API
+
+The warehouse view brings all five operations together, from the public health check to the operator-only refresh.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-api-warehouse-dark.jpg">
+  <img src="docs/alpha-api-warehouse-light.jpg" alt="The five warehouse requests for health, product definitions, samples, the active release and refreshes" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-api-warehouse-light.jpg) · [Dark](docs/alpha-api-warehouse-dark.jpg)
+
+### Refresh request and response
+
+The request editor shows a saved HTTP 200 response. Its release ID and artifact IDs let you check whether a retry returned the same result.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/alpha-api-request-dark.jpg">
+  <img src="docs/alpha-api-request-light.jpg" alt="The POST /refresh JSON request and a saved HTTP 200 response with the release and artifact IDs" width="100%">
+</picture>
+
+Full size · [Light](docs/alpha-api-request-light.jpg) · [Dark](docs/alpha-api-request-dark.jpg)
 
 ## Run the server
 
@@ -201,7 +317,7 @@ an empty `data` object.
 
 ### Refresh Sales and retry the same request
 
-[Preview the JSON request and saved response in Rela](docs/alpha-canvases.md#refresh-request-and-response).
+[Preview the JSON request and saved response in Rela](#refresh-request-and-response).
 The following command sends two requests to your local server with the same key.
 
 ```sh
@@ -226,16 +342,14 @@ Each attempt has its own transaction ID and echoes its client reference.
   and publishing. Its manifest can outlive the physical artifacts.
 - **Start a new refresh** with a new key. The key is optional and accepts 1–255 characters from
   `A–Z`, `a–z`, `0–9` and `:._~+/=-`. A rolled-back write leaves the key available for another attempt.
-- **Handle contention** by checking the response key on HTTP 409. Explicit, non-overlapping product
-  sets can build together in a batch of two. An empty set needs exclusive access. After a second build
-  joins, both must finish before the next batch. Sales and Fulfillment can each rebuild Reporting, so
-  publication still checks the base release. For `REFRESH_BUSY` or `IDEMPOTENCY_IN_PROGRESS`, wait
-  and retry with the same key and body. For `RELEASE_CHANGED`, retry with that key and body against
-  the winning release. For `IDEMPOTENCY_PAYLOAD_MISMATCH`, restore the original product set or use
-  a new key for a different refresh.
+- **Handle contention** by checking the response key on HTTP 409. The server admits one HTTP
+  refresh at a time. Within a refresh, Sales and Fulfillment can build in parallel.
+  For `REFRESH_BUSY` or `IDEMPOTENCY_IN_PROGRESS`, wait and retry with the same key and body.
+  For `RELEASE_CHANGED`, retry against the winning release. For `IDEMPOTENCY_PAYLOAD_MISMATCH`,
+  restore the original product set or use a new key for a different refresh.
 
-The warehouse owns the admission lock. The first request in a batch prunes unused artifacts before
-either build starts. Set client timeouts to cover verification and publication of a full rebuild.
+The server prunes unused artifacts before building. Set client timeouts to cover verification
+and publication of a full rebuild.
 
 Stop the example server from the shell that started it.
 
@@ -280,7 +394,7 @@ after an interrupt and let the next start recover. Keep `close()` out of uncondi
   worker. Allow time for first publication. `SIGTERM` or Ctrl-C drains requests. A second interrupt
   can cut off a response even if publication succeeds. Check the active release or retry with the
   original key. A commit or rollback failure exits with status 70 and requires a restart.
-- **Retention.** The server runs `prune()` before the initial build and before each batch of refreshes.
+- **Retention.** The server runs `prune()` before the initial build and before each refresh build.
   It keeps versions used by the active release or pinned by live readers, even across multiple
   refreshes. Pending candidates have no such protection. When using Python directly, prune between
   builds. DuckDB can reuse freed space without shrinking the file. After a contract change, run a
@@ -402,7 +516,6 @@ with existing readers and clients.
 | --- | --- |
 | `make check-imports` / `make sort-imports` | Inspect import order or apply the repository's ordering rules |
 | `make test` | Run the regression suite against isolated databases |
-| `make coverage` | Run the suite and recovery stress tests. Require 90% statement coverage across application code, scripts and migrations. |
 | `SIMULATION_SEED=42 make simulation` | Exercise all ten API operations in process with a repeatable refresh sequence |
 | `make check` | Check imports, run the tests and run one simulation |
 | `make adversarial` | Run import checks, the suite, concurrent recovery stress and 100 simulations using seeds 1–100 |
