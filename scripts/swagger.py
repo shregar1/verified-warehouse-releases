@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from middlewares.access import MAX_BODY
+from middlewares.security import security_headers, validate_transport
 
 ROOT = Path.home() / "Library/Application Support/Alpha"
 ASSETS = ROOT / "swagger/node_modules/swagger-ui-dist"
@@ -94,9 +95,13 @@ def create_ui(operator, host, code, clock=monotonic):
     async def protect(request, call_next):
         headers = request.headers
         if headers.get("host") != host or headers.get("origin", "http://" + host) != "http://" + host:
-            return Response(status_code=403)
+            return Response(status_code=403, headers=security_headers(request.scope))
+        try:
+            validate_transport(request.scope, headers, MAX_BODY)
+        except HTTPException as exc:
+            return Response(status_code=exc.status_code, headers=security_headers(request.scope))
         result = await call_next(request)
-        result.headers["Cache-Control"] = "no-store"
+        result.headers.update(security_headers(request.scope))
         result.headers["Content-Security-Policy"] = ("default-src 'self'; connect-src 'self'; "
             "style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
         return result
@@ -160,7 +165,7 @@ if __name__ == "__main__":
         sock.bind(("127.0.0.1", 0))
         host = "127.0.0.1:%d" % sock.getsockname()[1]
         code = secrets.token_hex(8)
-        server = uvicorn.Server(uvicorn.Config(create_ui(operator, host, code), access_log=False))
+        server = uvicorn.Server(uvicorn.Config(create_ui(operator, host, code), access_log=False, proxy_headers=False))
         print(f"http://{host}/docs  One-time code (5 min): {code}", flush=True)
         timer = threading.Timer(3600, lambda: setattr(server, "should_exit", True))
         timer.start()

@@ -11,8 +11,10 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 
+from decorators.access import Role
+from middlewares.security import security_headers, validate_transport
 from models.identity import Identity
-from utilities.budget import Budget
+from utilities.budget import Budget, PrincipalBudget
 from utilities.tracing import request_id, stage
 
 logger = logging.getLogger("access")
@@ -22,22 +24,25 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 
 class Access:
-    def __init__(self, app, accounts, tokens, clock):
+    def __init__(self, app, accounts, tokens, clock, routes, policy):
+        self.routes = routes
+        self.policy = policy
         self.app = app
         self.accounts = accounts
         self.reader, self.operator = tokens
         self.public = Budget(120, clock)
         self.login = Budget(10, clock)
-        self.requests = Budget(300, clock)
+        self.requests = PrincipalBudget(clock)
         self.lookups = Budget(360, clock)
         self.invalid = Budget(60, clock)
 
     async def authorize(self, scope, headers):
-        route = scope["method"], scope["path"]
-        if route == ("GET", "/health"):
-            return self.public.take()
-        if route == ("POST", "/auth/login"):
-            return self.login.take()
+        peer = (scope.get("client") or ("",))[0]
+        if not self.policy.permits(peer):
+            raise HTTPException(403, "Access denied")
+        role = self.routes.required(scope["method"], scope["path"])
+        if role is Role.PUBLIC:
+            return (self.login if scope["method"] == "POST" else self.public).take()
 
         fields = headers.getlist("authorization")
         scheme, _, token = (
@@ -57,12 +62,16 @@ class Access:
             raise HTTPException(
                 401, "A valid bearer token is required", headers={"WWW-Authenticate": "Bearer"}
             )
-        self.requests.take()
-        if identity.role != "operator" and scope["method"] != "GET" and route != ("POST", "/auth/logout"):
+        self.requests.take(peer, identity.username)
+        if identity.username in self.policy.blocked_users:
+            raise HTTPException(403, "Access denied")
+        scope["state"]["identity"] = identity
+        if role is Role.OPERATOR and identity.role != "operator":
             raise HTTPException(403, "Operator access required")
-        scope.setdefault("state", {})["identity"] = identity
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "websocket":
+            return await send({"type": "websocket.close", "code": 1008})
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
@@ -77,7 +86,8 @@ class Access:
             if message["type"] == "http.response.start":
                 status = message["status"]
                 headers = MutableHeaders(scope=message)
-                headers.update(NO_STORE)
+                headers.update(security_headers(scope))
+                headers["X-Response-Time"] = f"{(monotonic() - started) * 1000:.1f}ms"
                 headers["X-Request-ID"] = rid
             await send(message)
 
@@ -108,8 +118,11 @@ class Access:
                         )
                         else "-"
                     )
+                identity = scope["state"].get("identity")
                 logger.info(
-                    "method=%s route=%s status=%s elapsed_ms=%.1f",
+                    "actor=%s role=%s method=%s route=%s status=%s elapsed_ms=%.1f",
+                    (identity.username or "service") if identity else "anonymous",
+                    identity.role if identity else "-",
                     scope["method"],
                     route,
                     status,
@@ -121,13 +134,9 @@ class Access:
     async def dispatch(self, scope, receive, private):
         headers = Headers(scope=scope)
         try:
+            validate_transport(scope, headers, MAX_BODY)
             with stage(logger, "authorize"):
                 await self.authorize(scope, headers)
-            lengths = headers.getlist("content-length") or ["0"]
-            if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdecimal():
-                raise HTTPException(400, "Invalid content length")
-            if len(lengths[0]) > 10 or int(lengths[0]) > MAX_BODY:
-                raise HTTPException(413, "Request too large")
         except HTTPException as error:
             response = JSONResponse(
                 {"detail": error.detail},

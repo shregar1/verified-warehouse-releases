@@ -202,7 +202,7 @@ class ServerTests(unittest.TestCase):
             patch.object(server.uvicorn, "run", side_effect=serve) as served,
         ):
             server.main()
-        served.assert_called_once_with(ANY, host="localhost", port=8001, workers=1, limit_concurrency=64, access_log=False)
+        served.assert_called_once_with(ANY, host="localhost", port=8001, workers=1, limit_concurrency=64, access_log=False, proxy_headers=False)
         self.assertTrue(folder.exists())  # a fresh checkout has no .demo either
         self.warehouse.active()  # left open: closing it under a refresh that a second Ctrl-C outran would hang
 

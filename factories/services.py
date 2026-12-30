@@ -10,5 +10,5 @@ class Services:
     releases: ReleaseService
 
     @classmethod
-    def build(cls, warehouse, clock):
-        return cls(Accounts(f"{warehouse.path}.auth.sqlite3"), ReleaseService(warehouse, clock))
+    def build(cls, warehouse, clock, blocked_users):
+        return cls(Accounts(f"{warehouse.path}.auth.sqlite3", blocked_users), ReleaseService(warehouse, clock))

@@ -14,6 +14,7 @@ the ten existing routes without starting a server.
 | Location | Responsibility |
 | --- | --- |
 | `abstractions/`, `controllers/api/v1/` | Register request-scoped controllers with the original public paths and operation IDs |
+| `decorators/access.py` | Require an explicit role on each controller and share that policy with middleware and OpenAPI |
 | `configurations/`, `middlewares/` | Parse settings, validate service tokens, authorize and bound requests |
 | `factories/`, `dependencies/` | Construct services once per app and resolve them for each request |
 | `dtos/request/`, `models/`, `exceptions/` | Validate request bodies and define identities, product definitions, releases and domain errors |
@@ -22,6 +23,12 @@ the ten existing routes without starting a server.
 | `repositories/`, `migrations/` | Execute SQLite and DuckDB statements and initialize the existing catalog |
 | `constants/warehouse/`, `utilities/` | Define products, plan dependencies, bound traffic, trace requests and finalize transactions |
 | `scripts/`, `tests/` | Run local tools, operations, simulations and regression tests |
+
+Alpha uses synchronous controller methods so FastAPI runs DuckDB and password
+work off the event loop. The services and repositories expose warehouse and
+account operations directly. They do not implement Lattice Pi’s generic async
+service and tenant lookup interfaces. See [security scope](SECURITY-REVIEW.md)
+for the controls that apply to this single-coordinator deployment.
 
 Use `make run` with the credentials described below. `make test` discovers the
 suite in `tests/`. `make check` adds a seeded simulation, and `make adversarial`

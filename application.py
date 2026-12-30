@@ -6,14 +6,19 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from configurations.auth import service_tokens
+from configurations.security import SecurityPolicy
 from controllers.api.v1 import CONTROLLERS
+from decorators.access import Role, RoutePolicy
 from factories.services import Services
-from middlewares.access import NO_STORE, Access
+from middlewares.access import Access
+from middlewares.security import security_headers
 
 
-def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
+def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic, policy=None):
     tokens = service_tokens(token, operator_token)
-    services = Services.build(warehouse, clock)
+    policy = policy or SecurityPolicy.from_env()
+    routes = RoutePolicy(CONTROLLERS)
+    services = Services.build(warehouse, clock, policy.blocked_users)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -22,9 +27,15 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
         # Interpreter teardown alone can leave a WAL behind on Python 3.11.
         warehouse.checkpoint()
 
-    app = FastAPI(title="Verified warehouse", lifespan=lifespan)
+    app = FastAPI(
+        title="Verified warehouse",
+        lifespan=lifespan,
+        openapi_url=None if policy.production else "/openapi.json",
+    )
     app.state.services = services
-    app.add_middleware(Access, accounts=services.accounts, tokens=tokens, clock=clock)
+    app.add_middleware(
+        Access, accounts=services.accounts, tokens=tokens, clock=clock, routes=routes, policy=policy
+    )
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, error):
@@ -36,7 +47,7 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
         return JSONResponse(
             {"detail": "Internal server error"},
             500,
-            headers={**NO_STORE, "X-Request-ID": request.state.request_id},
+            headers={**security_headers(request.scope), "X-Request-ID": request.state.request_id},
         )
 
     for controller in CONTROLLERS:
@@ -46,7 +57,7 @@ def create_app(warehouse, token=None, operator_token=None, *, clock=monotonic):
     schema = app.openapi()
     schema["components"]["securitySchemes"] = {"Bearer": {"type": "http", "scheme": "bearer"}}
     for path, operations in schema["paths"].items():
-        if path not in ("/health", "/auth/login"):
-            for operation in operations.values():
+        for method, operation in operations.items():
+            if routes.roles[method.upper(), path] is not Role.PUBLIC:
                 operation["security"] = [{"Bearer": []}]
     return app

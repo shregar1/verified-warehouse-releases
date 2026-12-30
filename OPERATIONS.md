@@ -69,7 +69,7 @@ umask 077
 mkdir -p "$root/app"
 git archive HEAD -- main.py application.py startup.py server.py accounts.py access.py \
   warehouse.py products.py tracing.py pyproject.toml uv.lock abstractions configurations \
-  constants controllers dependencies dtos exceptions factories middlewares migrations \
+  constants controllers decorators dependencies dtos exceptions factories middlewares migrations \
   models orchestrator repositories services utilities scripts/__init__.py scripts/operate.py \
   | tar -xf - -C "$root/app"
 (cd "$root/app" && uv sync --locked --no-dev --python 3.14)
@@ -163,3 +163,22 @@ Review the body before executing. The UI shows the HTTP status and request ID.
 Search for that ID in `~/Library/Application Support/Alpha/logs/service.log`
 to match the request to its build, verification and publication events.
 A PRUNED line counts discarded versions. REUSED lists unchanged artifacts.
+
+## Origin access policy
+
+The listener defaults to loopback. Uvicorn ignores forwarded headers.
+Set these optional environment variables before starting the coordinator.
+The supervisor passes its environment to the worker. Changes require restart.
+
+- `WAREHOUSE_ALLOWED_CIDRS` accepts comma-separated peer networks, for example
+  `127.0.0.0/8,::1/128`. Include the local monitor address when restricting access.
+- `WAREHOUSE_DENIED_CIDRS` overrides allowed networks.
+- `WAREHOUSE_BLOCKED_USERS` lists comma-separated usernames denied at sign-in
+  and on existing sessions. Remove the account to permanently revoke sessions.
+- `WAREHOUSE_ENV=production` disables OpenAPI and both documentation pages.
+  The default local mode supports authenticated Swagger.
+
+Invalid entries abort startup. The named-account quota is 100 authenticated
+requests per rolling minute per account and peer. Service traffic shares the
+existing overall cap of 300 requests per minute. Monitor logs are private and
+can include the authenticated username.

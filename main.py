@@ -23,7 +23,7 @@ def main():
     for stop in (signal.SIGINT, signal.SIGTERM):
         signal.signal(stop, signal.SIG_IGN)
     # workers=1: the warehouse allows one process, whatever WEB_CONCURRENCY says.
-    uvicorn.run(app, host=args.host, port=args.port, workers=1, limit_concurrency=64, access_log=False)
+    uvicorn.run(app, host=args.host, port=args.port, workers=1, limit_concurrency=64, access_log=False, proxy_headers=False)
 
 
 if __name__ == "__main__":

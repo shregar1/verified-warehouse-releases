@@ -22,7 +22,8 @@ def digest(token):
 
 
 class Accounts:
-    def __init__(self, path):
+    def __init__(self, path, blocked_users=frozenset()):
+        self.blocked_users = blocked_users
         self.path = path
         self.repository = AccountRepository(path)
         self.hash_slots = BoundedSemaphore(2)
@@ -62,7 +63,7 @@ class Accounts:
         # Do the same password work for unknown users.
         user_id, salt, expected = row or (None, secrets.token_bytes(16), bytes(32))
         actual = self.verifier(credentials.password, salt)
-        if not secrets.compare_digest(actual, expected) or row is None:
+        if not secrets.compare_digest(actual, expected) or row is None or credentials.username in self.blocked_users:
             raise HTTPException(401, "Invalid credentials")
         token = secrets.token_urlsafe(32)
         now = int(time())

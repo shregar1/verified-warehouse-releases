@@ -46,3 +46,27 @@ make adversarial
 
 The simulation exercises all ten operations and uses a simulated clock
 for spaced refreshes. The separate stress test uses production timing.
+
+## Lattice Pi comparison for the migrated origin
+
+The active FastAPI chain uses the following controls. Tests in
+`tests/test_origin_policy.py`, `tests/test_access.py`, `tests/test_server.py`,
+`tests/test_swagger.py` and `tests/test_tracing.py` exercise these boundaries.
+
+| Lattice Pi concern | Alpha implementation |
+| --- | --- |
+| Request context, transaction and staff audit | Server-generated request ID, elapsed time, matched route, verified actor and role, status and correlated worker events in the private service log. No request bodies or tokens. |
+| Response security and exceptions | No-store, nosniff, frame denial, no-referrer, HSTS on HTTPS, sanitized HTTP and validation errors. |
+| Path, payload and framing | No control characters, duplicate lengths or ambiguous encodings. Both declared and streamed bodies are bounded, with a deadline on origin reads. |
+| Authentication and authorization | Every registered controller declares a role via a decorator. The same registry drives authorization and OpenAPI. Named sessions expire and can be revoked. Distinct reader and operator service tokens are also supported. |
+| Access policies | Optional startup CIDR allow and deny lists and blocked usernames. A deny takes priority. No proxy-derived client IPs. Agent credentials and WebSockets are refused. |
+| Quotas and concurrency | Global rolling budgets, named-user and peer limits, limited password hashing, one refresh at a time, one coordinator with bounded connections. |
+| Health and monitoring | Minimal public health and private supervised readiness and backup checks. No public metrics or administration route. |
+
+The single local coordinator uses in-process limits and local policy, SQLite
+session digests and private file logs. This deployment has no external JWT
+issuer, Redis, MongoDB blacklist refresh, PostgreSQL audit sink, MCP agents,
+upload processing, encrypted request envelope support, or WebSocket endpoints.
+Local Swagger uses plain HTTP on loopback. Those Lattice Pi integrations
+are outside the local warehouse. TLS and ingress controls require a separately
+configured deployment. The local tests do not certify an external perimeter.

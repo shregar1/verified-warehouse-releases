@@ -1,6 +1,7 @@
 from fastapi import Depends
 
 from abstractions.controller import ControllerLayer
+from decorators.access import Role, access
 from dependencies.services import releases
 from dtos.request.refresh import Refresh
 from services.releases import ReleaseService
@@ -11,6 +12,7 @@ class WarehouseController(ControllerLayer):
         self.service = service
 
 
+@access(Role.PUBLIC)
 class HealthController(WarehouseController):
     path = "/health"
     name = "health"
@@ -19,6 +21,7 @@ class HealthController(WarehouseController):
         return self.service.health()
 
 
+@access(Role.READER)
 class ReleaseFetchController(WarehouseController):
     path = "/release"
     name = "release"
@@ -27,6 +30,7 @@ class ReleaseFetchController(WarehouseController):
         return self.service.release()
 
 
+@access(Role.READER)
 class ProductsController(WarehouseController):
     path = "/products"
     name = "products"
@@ -35,6 +39,7 @@ class ProductsController(WarehouseController):
         return self.service.products()
 
 
+@access(Role.READER)
 class ProductController(WarehouseController):
     path = "/products/{name}"
     name = "product"
@@ -43,6 +48,7 @@ class ProductController(WarehouseController):
         return self.service.product(name)
 
 
+@access(Role.OPERATOR)
 class RefreshController(WarehouseController):
     path = "/refresh"
     name = "refresh"

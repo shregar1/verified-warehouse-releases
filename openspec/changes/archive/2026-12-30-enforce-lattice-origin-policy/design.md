@@ -1,0 +1,1 @@
+Use server-side controller declarations for authorization and OpenAPI. Restrict optional allow and deny rules to the socket peer and verified identities. Bind per-request state to the FastAPI app. Keep service tokens and revocable sessions. Deny unsupported agent and socket access. Avoid remote dependencies for the local coordinator.
