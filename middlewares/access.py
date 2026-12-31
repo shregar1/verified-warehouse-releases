@@ -37,9 +37,9 @@ from dependencies.dto import DTODependency
 from dependencies.exception import ExceptionDependency
 from dependencies.utility import UtilityDependency
 from dtos.middleware.request_context import PostRequestContext
-from exceptions.app import ApplicationError
+from exceptions.app import ApplicationError, RateLimited
 from middlewares.abstraction import IMiddleware
-from middlewares.security import security_headers, validate_transport
+from middlewares.security import retry_headers, security_headers, validate_transport
 
 stage = UtilityDependency("stage").get()
 
@@ -66,6 +66,7 @@ class Access(IMiddleware):
         requests (Any): Requests.
         lookups (Any): Lookups.
         invalid (Any): Invalid.
+        reader_budget (Budget | None): Separate local service-reader budget if configured.
 
     Methods:
         authorize(scope, headers) (Any): Check the caller’s credentials and required role before dispatch.
@@ -79,7 +80,9 @@ class Access(IMiddleware):
     """
     post_request_context_dto = DTODependency(PostRequestContext)
 
-    def __init__(self, app, accounts, tokens, clock, routes, policy, credentials, security):
+    def __init__(
+        self, app, accounts, tokens, clock, routes, policy, credentials, security, read_limit
+    ):
         """Initialize Access.
 
         Args:
@@ -91,6 +94,7 @@ class Access(IMiddleware):
             policy (Any): Policy.
             credentials (Any): Authentication material for the account.
             security (Any): Security.
+            read_limit (int | None): Optional separate local benchmark reader budget.
 
         Returns:
             None.
@@ -109,6 +113,7 @@ class Access(IMiddleware):
         self.public = budget(120, clock)
         self.login = budget(10, clock)
         self.requests = UtilityDependency("principal_budget")(clock)
+        self.reader_budget = budget(read_limit, clock) if read_limit is not None else None
         self.lookups = budget(360, clock)
         self.invalid = budget(60, clock)
 
@@ -174,7 +179,15 @@ class Access(IMiddleware):
                 "A valid bearer token is required",
                 headers={"WWW-Authenticate": "Bearer"},
             )
-        self.requests.take(peer, identity.username)
+        # Only the disposable benchmark app supplies this independent rolling window.
+        # Public requests, named users, operators and all writes keep their usual quotas.
+        if (
+            self.reader_budget is not None and scope["method"] == "GET"
+            and identity.username is None and identity.role == "reader"
+        ):
+            self.reader_budget.take()
+        else:
+            self.requests.take(peer, identity.username)
         if identity.username in self.policy.blocked_users:
             raise ExceptionDependency.create(HTTPException, 403, "Access denied")
         state = scope["state"]
@@ -345,7 +358,8 @@ class Access(IMiddleware):
             with stage(logger, "authorize"):
                 await self.authorize(scope, headers)
         except (HTTPException, ApplicationError) as error:
-            response = failure(scope, error, {"Connection": "close"})
+            extra = retry_headers(scope) if isinstance(error, RateLimited) else {"Connection": "close"}
+            response = failure(scope, error, extra)
             return await response(scope, receive, private)
 
         # Count actual bytes too, including requests sent without Content-Length.

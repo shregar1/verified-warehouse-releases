@@ -43,11 +43,19 @@ class UtilityFactory(IFactory):
 
     registry = MappingProxyType(
         {
+            "brotli": ("utilities.compression", "brotli_encoder"),
+            "gzip": ("utilities.compression", "gzip_encoder"),
+            "zstd": ("utilities.compression", "zstd_encoder"),
+            "payload_compression": ("utilities.compression", "PayloadCompressionUtility"),
+            "request_budget": ("utilities.performance", "RequestBudget"),
             "budget": ("utilities.budget", "Budget"),
             "principal_budget": ("utilities.budget", "PrincipalBudget"),
             "device_hmac": ("utilities.hmac", "DeviceHMAC"),
             "dependency_levels": ("utilities.warehouse.plan", "dependency_levels"),
             "log_identity": ("utilities.log_identity", "log_identity"),
+            "export": ("utilities.export", "ExportUtility"),
+            "local_cache": ("utilities.local_cache", "LocalCacheUtility"),
+            "measure": ("utilities.performance", "measure"),
             "private_log": ("utilities.operational_logs", "private_log"),
             "request_filter": ("utilities.tracing", "RequestFilter"),
             "sanitize": ("utilities.privacy", "sanitize"),

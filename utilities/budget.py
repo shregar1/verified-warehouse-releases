@@ -142,15 +142,18 @@ class PrincipalBudget(IUtility):
             now = self.clock()
             while self.events and self.events[0][0] <= now - 60:
                 self.events.popleft()
-            peers = [t for t, ip, account in self.events if ip == peer and account]
-            users = [t for t, _, account in self.events if username and account == username]
             deadlines = []
             if len(self.events) >= self.limit:
                 deadlines.append(self.events[0][0] + 60)
-            if username and len(peers) >= self.named_limit:
-                deadlines.append(peers[0] + 60)
-            if len(users) >= self.named_limit:
-                deadlines.append(users[0] + 60)
+            # Anonymous service principals share only the global rolling quota.
+            # Avoid rescanning and allocating two lists for every service read.
+            if username:
+                peers = [t for t, ip, account in self.events if ip == peer and account]
+                users = [t for t, _, account in self.events if account == username]
+                if len(peers) >= self.named_limit:
+                    deadlines.append(peers[0] + 60)
+                if len(users) >= self.named_limit:
+                    deadlines.append(users[0] + 60)
             if deadlines:
                 delay = max(1, math.ceil(max(deadlines) - now))
                 raise ExceptionDependency.create(app.RateLimited, retry_after=delay)

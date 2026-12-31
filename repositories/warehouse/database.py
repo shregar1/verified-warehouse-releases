@@ -9,6 +9,7 @@ Method:
     transaction(connection) (Iterator): Commit on success and roll back on failure, exiting if the outcome is uncertain.
 
 Var:
+    measure (Callable): Record time spent acquiring a cursor.
     logger (Logger): Logger for events emitted by this module.
 
 Example:
@@ -22,9 +23,11 @@ import logging
 import os
 from contextlib import contextmanager
 
+from dependencies.utility import UtilityDependency
 from repositories.warehouse.abstraction import IWarehouseRepository
 
 logger = logging.getLogger("warehouse")
+measure = UtilityDependency("measure").get()
 
 
 @contextmanager
@@ -66,6 +69,7 @@ class WarehouseDatabase(IWarehouseRepository):
     """Own the DuckDB connection and create cursors for individual transactions.
 
     Attributes:
+        read_cache (LocalCacheUtility): Bounded immutable results for this database only.
         database (Any): Database used by this operation.
 
     Methods:
@@ -81,11 +85,12 @@ class WarehouseDatabase(IWarehouseRepository):
         True
     """
 
-    def __init__(self, path):
+    def __init__(self, path, *, read_only=False):
         """Initialize WarehouseDatabase with path.
 
         Args:
             path (str | Path): Location of the target resource.
+            read_only (bool): Open an existing, offline warehouse without changing it.
 
         Returns:
             None.
@@ -93,7 +98,11 @@ class WarehouseDatabase(IWarehouseRepository):
         Raises:
             None.
         """
-        self.database = duckdb.connect(path, config={"threads": 2})
+        self.read_cache = UtilityDependency("local_cache")(seconds=60, maximum=128)
+        config = {"threads": 2}
+        if read_only:
+            config["access_mode"] = "READ_ONLY"
+        self.database = duckdb.connect(path, config=config)
 
     def close(self):
         """Release the owner connection after database work has stopped.
@@ -107,6 +116,7 @@ class WarehouseDatabase(IWarehouseRepository):
         Raises:
             None.
         """
+        self.read_cache.clear()
         self.database.close()
 
     def connection(self):
@@ -121,7 +131,8 @@ class WarehouseDatabase(IWarehouseRepository):
         Raises:
             None.
         """
-        return self.database.cursor()
+        with measure("db_checkout"):
+            return self.database.cursor()
 
     @contextmanager
     def write(self):

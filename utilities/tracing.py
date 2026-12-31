@@ -19,7 +19,7 @@ Example:
 """
 import logging
 
-from abstractions.abstraction import log_fields
+from abstractions.abstraction import LOG_FIELDS, log_fields
 from utilities.abstraction import IUtility
 
 
@@ -51,8 +51,9 @@ class RequestFilter(logging.Filter, IUtility):
         Raises:
             None.
         """
-        for name, value in log_fields().items():
-            record.__dict__.setdefault(name, value)
+        if not all(name in record.__dict__ for name in LOG_FIELDS):
+            for name, value in log_fields().items():
+                record.__dict__.setdefault(name, value)
         return True
 
 

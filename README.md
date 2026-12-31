@@ -45,9 +45,9 @@ calculation, including the independent check against the source tables.
    artifact IDs. Under the publication lock, Alpha checks that the base is still current, every product
    is present and each artifact used the exact inputs in that map. One transaction writes the release,
    switches the active pointer and records any keyed refresh result.
-5. **Read a stable version.** A reader pins the release map for its lifetime. New readers see the
-   new release. A failed build leaves the active pointer alone, even if another worker has already
-   finished an artifact.
+5. **Read a stable version.** Readers can look up the active release concurrently. A waiting
+   publisher or cleanup job stops new lookups and waits for existing readers to register their pins.
+   Each reader keeps its release for its lifetime. A failed build leaves the active pointer alone.
 
 For example, refreshing `daily_region_sales` also rebuilds `monthly_commercial_summary`. With valid
 inputs, Alpha reuses `line_financials` and `daily_shipmode_performance`. Refreshing `line_financials`
@@ -500,8 +500,14 @@ disable agent access.
 ### Limits and troubleshooting
 
 JSON bodies have an 8 KiB limit and a 10-second read deadline. A refresh accepts up to 32 names of
-at most 64 characters each. The worker allows 64 concurrent connections or tasks and at most two
-password computations at a time.
+at most 64 characters each. One worker admits 64 active HTTP requests and keeps up to 512 HTTP
+connections open, including idle clients. A new socket beyond the connection cap closes immediately.
+A client has ten seconds to finish sending request headers. Existing connections remain usable.
+The two-refresh and two-password-computation limits are independent.
+
+Set `--max-in-flight` and `--max-connections` on `main.py`, or use `WAREHOUSE_MAX_IN_FLIGHT` and
+`WAREHOUSE_MAX_CONNECTIONS`. Flags override the environment. Both limits must be positive and the
+request limit must fit within the connection limit.
 
 The rolling one-minute limits allow 300 authenticated calls, 120 health checks, 60 failed bearer
 checks, 360 credential lookups and 10 login attempts. Each app admits up to 10 refresh builds per
@@ -516,7 +522,103 @@ also have a 100-request limit per user and a shared 100-request limit per peer.
 | 409 | Check for refresh conflicts, a duplicate username or an attempt to remove your own account. |
 | 429 | Honor `Retry-After` before sending another request. |
 | 500 | For `REFRESH_FAILED`, trace the transaction URN and check verification logs and available disk space. The previous release stays active. |
-| 503 | Check for a missing active release or unavailable configured security service. |
+| 503 | For `SERVER_BUSY`, wait for `Retry-After` before retrying. Otherwise check the release and configured security services. |
+
+### Read performance and exports
+
+Eligible product and release GETs use `HTTP_COMPRESSION=br,gzip` with
+`HTTP_COMPRESSION_MIN_BYTES=1024`. Use `zstd,br,gzip` to add Zstandard, or `off`
+to disable compression. Login and account responses stay outside this policy.
+Small product samples normally remain uncompressed.
+
+The warehouse uses a bounded, 60-second cache of up to 128 immutable results per
+owner. Cache keys include the pinned artifact and operation. Each request still
+checks authorization and resolves its own release and correlation IDs. HTTP responses
+retain `Cache-Control: no-store`. To export a full product from a closed local database,
+use a new output path in a trusted directory. The suffix selects CSV, JSON or Parquet.
+
+```sh
+uv run --locked python -m scripts.export --db .demo/warehouse.duckdb monthly_commercial_summary report.parquet
+```
+
+`HTTP_READ_TIMEOUT_SECONDS=30` bounds asynchronous reads until response headers.
+Set 0 to disable. It does not interrupt an in-progress native query, a write or an
+open stream. `HTTP_ADAPTIVE_TARGET_MS=0` keeps admission fixed. A positive target
+adapts admission to read latency within the hard cap. Use `app.state.performance_snapshot()`
+for worker counters and gauges. OpenTelemetry spans use the application's configured
+provider. No exporter is configured by default.
+
+### Local wrk benchmark
+
+Install native `wrk` (`brew install wrk` on macOS). The default command starts a disposable
+worker on `127.0.0.1` for each step and issues its own temporary credentials. The worker
+receives no live database URLs, signing keys or tokens. Run from the repository root.
+
+```sh
+make wrk
+make wrk WRK_ARGS="--mode overload -c 64 128 256 512 1024 2048 -t 8 -d 5"
+make wrk-stress
+```
+
+`make wrk-stress` runs 1, 32, 64, 65, 100, 256, 512, 1,024 and 2,048 connections for
+30 seconds each. Use `WRK_ARGS="--dry-run"` to preview the plan. When the requested thread
+count does not divide the connection count, the runner uses the largest smaller divisor.
+
+The default GET reads `/products/monthly_commercial_summary` from a temporary TPC-H SF 0.05
+warehouse. To reuse a closed synthetic SF 0.05 snapshot, pass `--fixture /path/to/sample.duckdb`.
+Only a private copy is opened. The capacity profile gives this worker's service reader a separate
+one-million-GET rolling minute budget and suppresses INFO traces. It preserves authentication,
+publication verification and the 64-request bound. The production entry point exposes no quota override.
+
+The capacity profile allows at least 512 sockets and reserves 64 spare sockets above the
+requested client count when needed. This lets the load generator exercise the 64-handler limit
+without exhausting the connection budget first. Use the policy profile to test the normal limits.
+
+```sh
+make wrk WRK_ARGS="--policy -c 64 65 512 -d 5"
+```
+
+HTTP 429 and 503 responses ask the client to retry later. The server paces immediate retries
+on reusable connections for one second after sending the rejection. Above 512 connections,
+policy mode can report socket errors because the worker closes surplus connections.
+
+Compare successful requests per second and 2xx latency across steps. The native distribution
+mixes successes and rejections. The Lua script also reports separate p50, p95 and p99 values
+using echoed request references and histogram bins with 0.5% relative precision. The runner checks a fresh read after each step and exits
+nonzero on socket errors, unexpected responses, missing measurements, zero successes or failed
+recovery. A 503 alone does not establish that the server recovered.
+
+In capacity mode the post-load product must match the original data. Health requests always use
+the normal public quota. Policy mode probes
+`/health` after product reads or `/release` after health checks to avoid the depleted quota.
+To use an existing development server, pass `--port 8011` and set `ALPHA_DEVICE_FINGERPRINT` to
+an issued credential. Attached runs default to `/health`. For protected routes also pass `--path`
+and provide `WAREHOUSE_TOKEN`. Attached steps share
+that server's limits. A throttled recovery probe on an attached server stops the run.
+
+#### Compare compression and load profiles
+
+Run `uv sync --locked` before benchmarking. The compression profile uses a disposable
+authenticated JSON fixture at `/_bench/payload`. The regular server never registers this
+route. Each preflight checks the actual coding and the decoded bytes. The default comparison
+requests identity, Gzip, Brotli and Zstandard separately. A configured allowlist also applies
+to the isolated worker, so select matching codecs when overriding it.
+
+```sh
+make wrk-compression
+HTTP_COMPRESSION=gzip make wrk-compression WRK_ENCODINGS="identity gzip"
+make wrk-sustained
+make wrk-spike
+make wrk-soak
+```
+
+Normal load fails on any 429 or 503, fewer than `--min-rps` successful requests per second
+or a successful p99 above `--max-p99-ms`. Defaults are 1 request/s and 250 ms.
+CI uses a 25 request/s floor on the synthetic payload. Overload runs allow controlled
+rejections and still fail on socket errors or failed recovery. The spike profile checks
+normal load before and after a high-concurrency step on one worker. The soak profile
+keeps one worker alive for five two-minute steps. Compare successful latency and CPU
+alongside wire bytes. A smaller body alone does not establish a faster response.
 
 ## Engineering rules
 

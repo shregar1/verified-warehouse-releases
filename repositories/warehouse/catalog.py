@@ -10,7 +10,7 @@ Method:
     None.
 
 Var:
-    None.
+    measure (Callable): Time active release reads.
 
 Example:
     >>> from repositories.warehouse.catalog import CandidateRepository
@@ -29,10 +29,14 @@ from constants.model import Model
 from dependencies.dto import DTODependency
 from dependencies.exception import ExceptionDependency
 from dependencies.model import ModelDependency
+from dependencies.utility import UtilityDependency
 from dtos.repository.releases import ReplayKey, StoredReplay
 from exceptions.app.warehouse import PublicationError
 from models.release import Candidate, Release
 from repositories.warehouse.abstraction import IWarehouseRepository
+
+
+measure = UtilityDependency("measure").get()
 
 
 class CandidateRepository(IWarehouseRepository):
@@ -254,12 +258,13 @@ class ReleaseRepository(IWarehouseRepository):
         Raises:
             PublicationError: Active release manifest is unavailable.
         """
-        row = connection.execute("""
-            SELECT a.id, r.artifacts, EXISTS (SELECT 1 FROM release)
-            FROM active_release a
-            LEFT JOIN release r ON a.id = r.id AND NOT r.is_deleted
-            WHERE a.slot = 1 AND NOT a.is_deleted
-        """).fetchone()
+        with measure("db_query"):
+            row = connection.execute("""
+                SELECT a.id, r.artifacts, EXISTS (SELECT 1 FROM release)
+                FROM active_release a
+                LEFT JOIN release r ON a.id = r.id AND NOT r.is_deleted
+                WHERE a.slot = 1 AND NOT a.is_deleted
+            """).fetchone()
         # Only a fresh warehouse has no active release. Prune relies on this distinction.
         if row == (None, None, False):
             return self.model(None, MappingProxyType({}))

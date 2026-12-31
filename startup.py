@@ -20,10 +20,59 @@ Example:
 
 import logging
 import os
+import time
+from functools import lru_cache
 from pathlib import Path
 
 from abstractions.abstraction import ILayer, configure_layer_logging
 from dependencies.utility import UtilityDependency
+
+
+class _ServiceFormatter(logging.Formatter):
+    """Reuse the local timestamp prefix across records in the same second.
+
+    Attributes:
+        None.
+
+    Methods:
+        formatTime(record, datefmt=None) (str): Format a record with its original millisecond precision.
+
+    Example:
+        None.
+    """
+
+    @staticmethod
+    @lru_cache(maxsize=4)
+    def _prefix(second):
+        """Render the local date and time once per second.
+
+        Args:
+            second (int): Whole Unix timestamp.
+
+        Returns:
+            str: Local timestamp through the seconds field.
+
+        Raises:
+            None.
+        """
+        return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(second))
+
+    def formatTime(self, record, datefmt=None):
+        """Format a record with its original millisecond precision.
+
+        Args:
+            record (LogRecord): Event carrying its creation time.
+            datefmt (str | None): Optional custom date format.
+
+        Returns:
+            str: Timestamp in the existing service log format.
+
+        Raises:
+            None.
+        """
+        if datefmt:
+            return super().formatTime(record, datefmt)
+        return self.default_msec_format % (self._prefix(int(record.created)), record.msecs)
 
 
 def configure_logging():
@@ -38,7 +87,7 @@ def configure_logging():
     Raises:
         None.
     """
-    configure_layer_logging()
+    configure_layer_logging(direct_steps=True)
 
     # Uvicorn would otherwise log a second traceback containing arbitrary exception text.
     def redact_exception(record):
@@ -62,11 +111,10 @@ def configure_logging():
     target = os.getenv("WAREHOUSE_SERVICE_LOG")
     handler = UtilityDependency("private_log")(Path(target)) if target else logging.StreamHandler()
     handler.addFilter(UtilityDependency("request_filter")())
-    logging.basicConfig(
-        level=logging.INFO,
-        handlers=[handler],
-        format="%(asctime)s %(levelname)s %(name)s urn=%(urn)s reference_urn=%(reference_urn)s idempotency_key=%(idempotency_key)s device_fingerprint=%(device_fingerprint)s user_urn=%(user_urn)s user_type_code=%(user_type_code)s tenant_urn=%(tenant_urn)s %(message)s",
-    )
+    handler.setFormatter(_ServiceFormatter(
+        "%(asctime)s %(levelname)s %(name)s urn=%(urn)s reference_urn=%(reference_urn)s idempotency_key=%(idempotency_key)s device_fingerprint=%(device_fingerprint)s user_urn=%(user_urn)s user_type_code=%(user_type_code)s tenant_urn=%(tenant_urn)s %(message)s"
+    ))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
 
 
 @ILayer.step(__name__, "startup.bootstrap")

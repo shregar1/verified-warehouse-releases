@@ -10,6 +10,7 @@ Method:
 
 Var:
     stage (Callable): Decorator that records start, completion and failure events.
+    measure (Callable): Time database queries and exports.
     logger (Logger): Logger for events emitted by this module.
 
 Example:
@@ -25,6 +26,7 @@ from dependencies.utility import UtilityDependency
 from repositories.warehouse.abstraction import IWarehouseRepository
 
 stage = UtilityDependency("stage").get()
+measure = UtilityDependency("measure").get()
 
 
 logger = logging.getLogger("warehouse")
@@ -34,11 +36,12 @@ class Reader(IWarehouseRepository):
     """Read product samples and counts from one pinned warehouse release.
 
     Attributes:
-        warehouse (Warehouse): Owner of the warehouse connection and publication state.
+        warehouse (WarehouseDatabase): Owner of the warehouse connection and cache.
         release (Release): Published snapshot used for this operation.
 
     Methods:
         count(product) (int): Count rows in the pinned product table.
+        export(product, destination) (int): Stream business columns into an operator-owned file.
         sample(product) (list[tuple]): Read a bounded sample using the pinned release’s product schema.
 
     Example:
@@ -52,7 +55,7 @@ class Reader(IWarehouseRepository):
         """Initialize Reader with warehouse, release.
 
         Args:
-            warehouse (Warehouse): Owner of the warehouse connection and publication state.
+            warehouse (WarehouseDatabase): Owner of the warehouse connection and cache.
             release (Release): Published snapshot used for this operation.
 
         Returns:
@@ -76,7 +79,10 @@ class Reader(IWarehouseRepository):
         Raises:
             None.
         """
-        return self._read(product, "SELECT count(*) FROM {}")[0][0]
+        key = (product, self.release.artifacts[product], "count")
+        return self.warehouse.read_cache.get(
+            key, lambda: self._read(product, "SELECT count(*) FROM {}")[0][0]
+        )
 
     def sample(self, product):
         """Read a bounded sample using the pinned release’s product schema.
@@ -92,7 +98,41 @@ class Reader(IWarehouseRepository):
         """
         from migrations.records import BUSINESS
 
-        return self._read(product, f"SELECT {BUSINESS} FROM {{}} ORDER BY ALL LIMIT 3")
+        key = (product, self.release.artifacts[product], "sample")
+        rows = self.warehouse.read_cache.get(
+            key, lambda: tuple(self._read(product, f"SELECT {BUSINESS} FROM {{}} ORDER BY ALL LIMIT 3"))
+        )
+        return list(rows)
+
+    def export(self, product, destination):
+        """Stream the pinned table directly from DuckDB without materializing Python rows.
+
+        Args:
+            product (str): A published product name from this reader's release.
+            destination (str | Path): New local JSON, CSV or Parquet file.
+
+        Returns:
+            int: Number of rows written by the native copy operation.
+
+        Raises:
+            KeyError: Product missing from the pinned manifest.
+            FileExistsError: The destination already exists.
+            ValueError: The requested output format is unsupported.
+        """
+        from migrations.records import BUSINESS
+
+        table = self.release.artifacts[product]
+        formats = {
+            ".csv": "CSV, HEADER true",
+            ".json": "JSON, ARRAY true",
+            ".parquet": "PARQUET, ROW_GROUP_SIZE 8192",
+        }
+        writer = UtilityDependency("export").get()
+        with measure("export"), writer.destination(destination) as staging:
+            # Only the validated manifest supplies the identifier. Bind the user path.
+            sql = f"COPY (SELECT {BUSINESS} FROM {table}) TO ? (FORMAT {formats[staging.suffix]})"
+            with self.warehouse.connection() as connection, measure("db_query"):
+                return connection.execute(sql, [str(staging)]).fetchone()[0]
 
     @stage(logger, "read")
     def _read(self, product, query):
@@ -109,5 +149,5 @@ class Reader(IWarehouseRepository):
             None.
         """
         table = self.release.artifacts[product]
-        with self.warehouse.connection() as connection:
+        with self.warehouse.connection() as connection, measure("db_query"):
             return connection.execute(query.format(table)).fetchall()
