@@ -23,11 +23,12 @@ import secrets
 import signal
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from pathlib import Path
 from subprocess import DEVNULL, PIPE, Popen
 from tempfile import TemporaryDirectory
-from threading import Event, Thread, Timer
+from threading import Event, Timer
 from unittest.mock import ANY, patch
 from urllib.request import Request, urlopen
 
@@ -184,7 +185,7 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
         self.assertEqual(versions, 2 * len(PRODUCTS))
 
     def test_overlapping_refresh_is_rejected_before_it_builds(self):
-        """Verify that overlapping refresh is rejected before it builds.
+        """Keep concurrent product reads pinned across publication and reject competing writers.
 
         Args:
             None.
@@ -196,7 +197,8 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
             None.
         """
         building, finish, build = Event(), Event(), self.warehouse.build
-        served = self.client.post("/refresh", json={}).json()["data"]["id"]
+        served = self.client.post("/refresh", json={}).json()["data"]
+        pinned, resume, reader = Event(), Event(), self.warehouse.reader
 
         def slow_build(*args, **kwargs):
             """Return slow build.
@@ -213,36 +215,60 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
             """
             candidate = build(*args, **kwargs)
             building.set()  # only now: a prune by the overlapping request would drop what this build made
-            finish.wait(timeout=30)
+            self.assertTrue(finish.wait(timeout=30))
             return candidate
 
-        def refresh():
-            """Process refresh.
+        def hold_reader():
+            """Pause after pinning a snapshot but before reading its count and sample.
 
             Args:
                 None.
 
             Returns:
-                None.
+                Reader: Original pinned reader.
 
             Raises:
-                None.
+                AssertionError: The competing publication stalled.
             """
-            statuses.append(self.client.post("/refresh", json={"products": [SHARED]}).status_code)
+            result = reader()
+            pinned.set()
+            self.assertTrue(resume.wait(30))
+            return result
 
-        # Entering the client gives all requests one event loop, as in a server, so a refresh that blocks it is noticed.
-        with self.client, patch.object(self.warehouse, "build", side_effect=slow_build) as builds:
-            statuses = []
-            first = Thread(target=refresh)
-            first.start()
-            self.assertTrue(building.wait(timeout=30))
-            second = self.client.post("/refresh", json={})
-            self.assertEqual(self.client.get(f"/products/{REPORT}").json()["data"]["release"], served)
-            finish.set()
-            first.join(timeout=60)
-        self.assertEqual((second.status_code, second.json()["responseMessage"]), (409, "Another refresh is running"))
-        self.assertEqual((statuses, builds.call_count), ([200], 1))
-        self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
+        path = f"/products/{REPORT}"
+        with (
+            self.client,
+            patch.object(self.warehouse, "build", side_effect=slow_build) as builds,
+            ThreadPoolExecutor(max_workers=10) as pool,
+        ):
+            first = pool.submit(self.client.post, "/refresh", json={"products": [SHARED]})
+            try:
+                self.assertTrue(building.wait(30))
+                readers = [pool.submit(self.client.get, path) for _ in range(8)]
+                second = self.client.post("/refresh", json={})
+                self.assertEqual((second.status_code, second.json()["responseKey"]), (409, "REFRESH_BUSY"))
+                self.assertEqual(second.json()["responseMessage"], "Another refresh is running")
+                responses = [future.result(timeout=15) for future in readers]
+                self.assertTrue(all(item.status_code == 200 for item in responses))
+                before = responses[0].json()["data"]
+                self.assertTrue(all(item.json()["data"] == before for item in responses))
+                self.assertEqual((before["release"], before["artifact"]), (served["id"], served["artifacts"][REPORT]))
+                with patch.object(self.warehouse, "reader", side_effect=hold_reader):
+                    delayed = pool.submit(self.client.get, path)
+                    self.assertTrue(pinned.wait(15))
+                finish.set()
+                winner = first.result(timeout=30)
+                self.assertEqual((winner.status_code, builds.call_count), (200, 1))
+                published = winner.json()["data"]
+                self.assertNotEqual(served["artifacts"][REPORT], published["artifacts"][REPORT])
+                after = self.client.get(path).json()["data"]
+                self.assertEqual(after, {**before, "release": published["id"], "artifact": published["artifacts"][REPORT]})
+            finally:
+                finish.set()
+                resume.set()
+            self.assertEqual(delayed.result(timeout=15).json()["data"], before)
+            self.assertEqual(self.client.get(path).json()["data"], after)
+            self.assertEqual(self.client.post("/refresh", json={}).status_code, 200)
 
     def test_token_guards_everything_but_health(self):
         """Verify that token guards everything but health.
@@ -393,7 +419,10 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
             patch.object(main.uvicorn, "run", side_effect=serve) as served,
         ):
             main.main()
-        served.assert_called_once_with(ANY, host="localhost", port=8001, workers=1, limit_concurrency=64, access_log=False, proxy_headers=False)
+        served.assert_called_once_with(
+            ANY, host="localhost", port=8001, workers=1, http=main.BoundedHTTPProtocol,
+            limit_concurrency=512, access_log=False, proxy_headers=False,
+        )
         self.assertTrue(folder.exists())  # a fresh checkout has no .demo either
         self.warehouse.active()  # left open: closing it under a refresh that a second Ctrl-C outran would hang
 

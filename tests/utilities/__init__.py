@@ -8,6 +8,10 @@ File:
     test_device_hmac.py: Test device hmac behavior.
     test_privacy.py: Test privacy behavior.
     test_tracing.py: Test tracing behavior.
+    test_wrk.py: Test local wrk preflight and execution.
+    test_wrk_metrics.py: Test wrk latency reporting and failure detection.
+    test_local_cache.py: Verify TTL, eviction and coalescing.
+    test_performance.py: Verify read deadlines, admission and worker measurements.
 
 Example:
     None.

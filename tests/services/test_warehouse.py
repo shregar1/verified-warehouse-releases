@@ -22,12 +22,12 @@ import subprocess
 import sys
 import unittest
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Barrier, BrokenBarrierError, Event
+from threading import Barrier, BrokenBarrierError, Event, Semaphore
 from types import MappingProxyType
 from unittest.mock import Mock, patch
 from weakref import WeakKeyDictionary
@@ -71,6 +71,8 @@ class WarehouseTests(IServiceTest, unittest.TestCase):
         test_invalid_dependency_graph_does_not_stage_artifacts() (None): Verify that invalid dependency graph does not stage artifacts.
         test_process_exit_on_both_sides_of_publication_commit() (None): Verify that process exit on both sides of publication commit.
         test_concurrent_reader_sessions_remain_consistent() (None): Verify that concurrent reader sessions remain consistent.
+        test_overlapping_pins_exclude_publication() (None): Concurrent lookups must block publication until both readers have pinned.
+        test_failed_lookup_releases_publication_lock() (None): A failed lookup cannot block the next writer.
         test_duckdb_memory_exhaustion_leaves_release_readable() (None): Verify that duckdb memory exhaustion leaves release readable.
         test_all_months_match_an_independent_python_oracle() (None): Verify that all months match an independent python oracle.
         test_prune_keeps_what_a_release_or_a_reader_holds() (None): Verify that prune keeps what a release or a reader holds.
@@ -728,6 +730,106 @@ with patch("repositories.warehouse.database.transaction", crash):
                 self.assertEqual(reader.release == self.base, timing == "before")
                 for name in PRODUCTS:
                     self.assertGreater(reader.count(name), 0)
+
+    def test_overlapping_pins_exclude_publication(self):
+        """Concurrent lookups must block publication until both readers have pinned.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        warehouse = self.warehouse
+        candidate = warehouse.build(self.base, (SALES,))
+        ready, proceed = Barrier(3), Semaphore(0)
+        active = warehouse.active
+
+        def lookup():
+            """Wait after looking up the manifest and before registering a pin.
+
+            Args:
+                None.
+
+            Returns:
+                Release: Manifest observed by the reader.
+
+            Raises:
+                None.
+            """
+            manifest = active()
+            ready.wait(timeout=10)
+            self.assertTrue(proceed.acquire(timeout=10))
+            return manifest
+
+        gate, writer_entered = warehouse._publication_gate, Event()
+
+        @contextmanager
+        def observe_writer():
+            """Signal after the writer has blocked new lookups.
+
+            Args:
+                None.
+
+            Returns:
+                Iterator: Exclusive entry to the publication gate.
+
+            Raises:
+                None.
+            """
+            with gate:
+                writer_entered.set()
+                yield
+
+        with ThreadPoolExecutor(4) as pool:
+            try:
+                with patch.object(warehouse, "active", lookup):
+                    readers = [pool.submit(warehouse.reader) for _ in range(2)]
+                    ready.wait(timeout=10)
+                with patch.object(warehouse, "_publication_gate", observe_writer()):
+                    publisher = pool.submit(warehouse.publish, candidate)
+                    self.assertTrue(writer_entered.wait(timeout=5))
+                later = pool.submit(warehouse.reader)
+                proceed.release()
+                done, pending = wait(readers, timeout=5, return_when=FIRST_COMPLETED)
+                self.assertEqual((len(done), len(pending)), (1, 1))
+                self.assertEqual(next(iter(done)).result().release, self.base)
+                self.assertTrue(warehouse.publish_lock.locked())
+                self.assertFalse(publisher.done())
+                self.assertFalse(later.done())
+            finally:
+                proceed.release(2)
+            pins = [reader.result(timeout=10) for reader in readers]
+            release = publisher.result(timeout=10)
+            self.assertEqual(later.result(timeout=10).release, release)
+        warehouse.prune()
+        self.assertEqual(warehouse.active(), release)
+        for pin in pins:
+            self.assertEqual(pin.release, self.base)
+            self.assertGreater(pin.count(SALES), 0)
+
+    def test_failed_lookup_releases_publication_lock(self):
+        """A failed lookup cannot block the next writer.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        warehouse = self.warehouse
+        with patch.object(warehouse, "active", side_effect=PublicationError("bad manifest")):
+            with self.assertRaises(PublicationError):
+                warehouse.reader()
+        self.assertFalse(warehouse.publish_lock.locked())
+        self.assertEqual(warehouse.prune(), 0)
+        self.assertEqual(warehouse.reader().release, self.base)
 
     def test_concurrent_reader_sessions_remain_consistent(self):
         """Verify that concurrent reader sessions remain consistent.

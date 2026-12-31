@@ -357,6 +357,23 @@ class AccessDenied(ApplicationError):
     key = "ACCESS_DENIED"
 
 
+class ServerBusy(ApplicationError):
+    """Report that the application has no free HTTP request slots.
+
+    Attributes:
+        key (str): Stable error key returned to clients.
+
+    Methods:
+        None.
+
+    Example:
+        >>> from exceptions.app import ServerBusy
+        >>> ServerBusy.key
+        'SERVER_BUSY'
+    """
+    key = "SERVER_BUSY"
+
+
 class RateLimited(ApplicationError):
     """Define rate limited behavior for ApplicationError.
 
@@ -395,5 +412,6 @@ __all__ = [
     "InvalidEnvelope",
     "SecurityUnavailable",
     "AccessDenied",
+    "ServerBusy",
     "RateLimited",
 ]

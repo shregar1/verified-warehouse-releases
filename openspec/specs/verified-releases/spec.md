@@ -37,6 +37,11 @@ The system SHALL publish a complete manifest only when every artifact table exis
 - **WHEN** reader sessions open, read, and are discarded within one coordinator while other squads build and publish
 - **THEN** they read complete pinned releases while ready SQL work continues in parallel
 
+#### Scenario: Readers acquire pins while a writer waits
+- **WHEN** several readers look up the active manifest and a publisher or cleanup operation acquires the entry gate
+- **THEN** the existing lookups can finish concurrently, new lookups wait, and the writer proceeds when each lookup has registered its pin or unwound after an error
+- **AND** every registered reader can still query its pinned artifacts after publication and cleanup
+
 ### Requirement: Stale publication recovery
 The system SHALL bind each candidate to the base release used to build it, reject publication from a superseded base, and support rebuilding from the current manifest.
 

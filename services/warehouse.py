@@ -52,7 +52,7 @@ class Warehouse(IService):
         path (Any): Location of the target resource.
         repository_factory (RepositoryFactory | None): Factory selecting repository implementations for this owner.
         product_binding (RepositoryBinding): Request-aware binding for the product repository.
-        publish_lock (Lock): Lock serializing publication, reader pinning and cleanup.
+        publish_lock (Lock): Excludes publication and cleanup while readers acquire their pins.
         refresh_claims (set): Keys reserved by outstanding refresh requests.
         claim_lock (Lock): Lock protecting in-flight idempotency claims.
         admission_lock (Lock): Lock protecting refresh slots across application instances.
@@ -111,6 +111,9 @@ class Warehouse(IService):
         self._candidates = RepositoryBinding(Model.CANDIDATE, self.repository_factory)
         self._releases = RepositoryBinding(Model.RELEASE, self.repository_factory)
         self.publish_lock = Lock()
+        self._publication_gate = Lock()
+        self._pin_lock = Lock()
+        self._pinning = 0
         self.refresh_claims = set()
         self.claim_lock = Lock()
         self.admission_lock = Lock()
@@ -291,15 +294,29 @@ class Warehouse(IService):
         Raises:
             PublicationError: No verified release is available.
         """
-        with self.publish_lock:
+        # Overlapping readers can resolve the manifest on independent cursors.
+        # The first one acquires the publication lock and the last one releases
+        # it. A writer holds the entry gate while this group drains, so a stream
+        # of new reads cannot indefinitely extend the group ahead of the writer.
+        with self._publication_gate, self._pin_lock:
+            if self._pinning == 0:
+                self.publish_lock.acquire()
+            self._pinning += 1
+        try:
             release = self.active()
             if release.id is None:
                 raise ExceptionDependency.create(PublicationError, "No verified release is available")
             reader = RepositoryDependency("reader").resolve(
                 self.repository_factory, warehouse=self.storage, release=release
             )
-            self.pins[reader] = release.artifacts
-        return reader
+            with self._pin_lock:
+                self.pins[reader] = release.artifacts
+            return reader
+        finally:
+            with self._pin_lock:
+                self._pinning -= 1
+                if self._pinning == 0:
+                    self.publish_lock.release()
 
     @stage(logger, "build")
     def build(self, base, refresh, *, log=logger.info):
@@ -447,7 +464,7 @@ class Warehouse(IService):
         """
         manifest = dict(candidate.artifacts)
         release_id = uuid4().hex
-        with self.publish_lock, self.storage.write() as connection:
+        with self._publication_gate, self.publish_lock, self.storage.write() as connection:
             current = self.releases.current_id(connection)
             if current != candidate.base_id:
                 raise ExceptionDependency.create(
@@ -492,7 +509,7 @@ class Warehouse(IService):
             None.
         """
         gc.collect()  # a reader whose request failed stays pinned, inside its own traceback, until this runs
-        with self.publish_lock, self.storage.write() as connection:
+        with self._publication_gate, self.publish_lock, self.storage.write() as connection:
             tables = self.releases.artifact_tables(connection)
             active = self.active()
             keep = {

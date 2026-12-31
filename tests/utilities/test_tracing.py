@@ -22,12 +22,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from abstractions.abstraction import request_id
+from abstractions.abstraction import ILayer, configure_layer_logging, request_id
 from app import Application
 from constants.warehouse.product import PRODUCTS
 from scripts.client import ReferenceClient as TestClient
 from scripts.demo import REPORT
 from services.warehouse import Warehouse
+from startup import _ServiceFormatter
 from tests.utilities.abstraction import IUtilityTest
 from utilities.tracing import RequestFilter
 
@@ -39,6 +40,7 @@ class TraceTests(IUtilityTest, unittest.TestCase):
         None.
 
     Methods:
+        test_service_trace_format() (None): Keep complete stage events and timestamps on the direct logging path.
         test_correlation_rollback_retry_and_redaction() (None): Verify that correlation rollback retry and redaction.
 
     Example:
@@ -113,3 +115,35 @@ class TraceTests(IUtilityTest, unittest.TestCase):
                     self.assertNotIn(secret, "\n".join(log.output))
             finally:
                 w.close()
+
+    def test_service_trace_format(self):
+        """Keep complete stage events and timestamps on the direct logging path.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        configure_layer_logging(direct_steps=True)
+        self.addCleanup(configure_layer_logging)
+        with self.assertLogs("test.service", level="INFO") as captured:
+            with ILayer.step("test.service", "outer"):
+                with ILayer.step("test.service", "inner"):
+                    pass
+        events = captured.records
+        self.assertEqual(len(events), 4)
+        self.assertEqual(len({record.urn for record in events}), 1)
+        self.assertEqual(events[1].parent_step, "outer")
+        self.assertIn("event=starting", events[1].getMessage())
+        self.assertIn("event=completed", events[2].getMessage())
+        self.assertIn("elapsed_ms=", events[2].getMessage())
+        fast, reference = _ServiceFormatter(), logging.Formatter()
+        for second, millis in ((100, 4), (100, 999), (101, 0), (100, 900)):
+            events[0].created = second + millis / 1000
+            events[0].msecs = millis
+            self.assertEqual(fast.formatTime(events[0]), reference.formatTime(events[0]))
+            self.assertEqual(fast.formatTime(events[0], "%H"), reference.formatTime(events[0], "%H"))

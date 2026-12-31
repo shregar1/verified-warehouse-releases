@@ -15,9 +15,11 @@ Example:
     None.
 """
 
+import logging
 from importlib import import_module
 from pathlib import Path
 from unittest import TestCase
+from unittest.mock import patch
 
 from abstractions.abstraction import ILayer, request_id
 from configurations.security import SecurityPolicy
@@ -42,12 +44,33 @@ class LayerInheritanceTests(IAbstractionTest, TestCase):
 
     Methods:
         test_concrete_layers_share_request_context() (None): Verify that concrete layers share request context.
+        test_disabled_layer_logs() (None): Skip masked field construction while preserving request context.
         test_interfaces_are_exported_and_follow_parent_packages() (None): Verify that interfaces are exported and follow parent packages.
         test_request_urn_does_not_replace_storage_urn() (None): Verify that request urn does not replace storage urn.
 
     Example:
         None.
     """
+
+    def test_disabled_layer_logs(self):
+        """Skip masked field construction while preserving request context.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        self.addCleanup(logging.disable, logging.root.manager.disable)
+        logging.disable(logging.INFO)
+        with patch("abstractions.abstraction.log_fields") as fields:
+            with ILayer.step(__name__, "read"):
+                self.assertNotEqual(request_id.get(), "-")
+            self.assertEqual(request_id.get(), "-")
+            fields.assert_not_called()
 
     def test_concrete_layers_share_request_context(self):
         """Verify that concrete layers share request context.

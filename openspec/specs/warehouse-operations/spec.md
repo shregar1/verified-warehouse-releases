@@ -260,3 +260,21 @@ Alpha SHALL distinguish initial startup from an unavailable published manifest a
 #### Scenario: Readiness evidence is incomplete
 - **WHEN** the service omits its transaction identifier or the supervisor reports a failed backup
 - **THEN** the affected probe fails
+
+### Requirement: Bounded HTTP overload and recovery
+The worker SHALL bound active handlers independently from open sockets. It SHALL return a
+correlated retryable refusal for a valid HTTP request when all handler slots are in use.
+
+#### Scenario: Concurrent requests exceed available handlers
+- **WHEN** every request slot is busy and a verified client submits another HTTP request
+- **THEN** the worker replies with 503 and a retry interval before dispatching the operation
+- **AND** the slots become available again on completion, failure or cancellation
+
+#### Scenario: Connection pressure
+- **WHEN** another socket arrives at the connection limit
+- **THEN** the worker closes the new socket and existing connections remain usable
+
+#### Scenario: Isolated capacity measurement
+- **WHEN** the local benchmark runs without an explicit server port
+- **THEN** each step uses a disposable loopback worker and fresh device credentials
+- **AND** the benchmark separates successful latency from rejections, checks recovery and reports a failing step when no reads succeed

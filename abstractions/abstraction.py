@@ -7,7 +7,7 @@ Class:
 
 Method:
     log_fields() (dict): Only expose URNs, the verified role and masked client values to log sinks.
-    configure_layer_logging() (None): Route Loguru events into the existing private service log once at startup.
+    configure_layer_logging(*, direct_steps=False) (None): Route Loguru events into the existing private service log once at startup.
 
 Var:
     request_id (ContextVar): Internal identifier for the current request.
@@ -38,6 +38,7 @@ request_fields = ContextVar("request_fields", default={})
 actor = ContextVar("actor", default=None)
 _parent = ContextVar("parent_step", default="-")
 _bridge = None
+_direct_steps = False
 
 LOG_FIELDS = (
     "urn",
@@ -62,31 +63,33 @@ def log_fields():
     Raises:
         None.
     """
-    from dependencies.utility import identity_masker
-
-    log_identity = identity_masker()
     fields = request_fields.get()
     context = fields.get("request_context")
+    if context is None:
+        from dependencies.utility import identity_masker
+
+        log_identity = identity_masker()
+        retry = log_identity("idempotency_key", fields.get("idempotency_key"))
+        device = log_identity("device_fingerprint", fields.get("device_fingerprint"))
+    else:
+        retry = context.idempotency_key or "-"
+        device = context.device_fingerprint
     return {
         "urn": request_id.get(),
         "reference_urn": reference_urn.get() or "-",
-        "idempotency_key": (context.idempotency_key or "-")
-        if context
-        else log_identity("idempotency_key", fields.get("idempotency_key")),
-        "device_fingerprint": context.device_fingerprint
-        if context
-        else log_identity("device_fingerprint", fields.get("device_fingerprint")),
+        "idempotency_key": retry,
+        "device_fingerprint": device,
         "user_urn": getattr(context, "user_urn", None) or "-",
         "user_type_code": getattr(context, "user_type_code", None) or "-",
         "tenant_urn": getattr(context, "tenant_urn", None) or "-",
     }
 
 
-def configure_layer_logging():
+def configure_layer_logging(*, direct_steps=False):
     """Route Loguru events into the existing private service log once at startup.
 
     Args:
-        None.
+        direct_steps (bool): Send stage records directly to the configured Python handlers.
 
     Returns:
         None.
@@ -94,7 +97,8 @@ def configure_layer_logging():
     Raises:
         None.
     """
-    global _bridge
+    global _bridge, _direct_steps
+    _direct_steps = direct_steps
     if _bridge is not None:
         return
 
@@ -294,9 +298,17 @@ class ILayer(ABC):
             Raises:
                 None.
             """
-            if _bridge is None:
-                # Library callers control their own logging configuration.
-                logging.getLogger(channel).log(
+            # logging.disable() explicitly governs both sinks. Without the
+            # bridge, avoid constructing structured fields for disabled records.
+            if logging.root.manager.disable >= level:
+                return
+            if _bridge is None or _direct_steps:
+                # The service has a single Python sink. Build just one record per
+                # trace instead of formatting through Loguru and then Python.
+                sink = logging.getLogger(channel)
+                if not sink.isEnabledFor(level):
+                    return
+                sink.log(
                     level, message, extra={**log_fields(), "parent_step": parent}
                 )
             else:

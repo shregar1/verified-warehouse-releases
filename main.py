@@ -20,7 +20,7 @@ import uvicorn
 
 from app import Application
 from configurations.runtime import settings
-from configurations.transport import tls_options
+from configurations.transport import BoundedHTTPProtocol, tls_options
 from services.warehouse import Warehouse
 from startup import bootstrap, configure_logging
 
@@ -43,14 +43,18 @@ def main():
     args.db.parent.mkdir(parents=True, exist_ok=True)
     warehouse = Warehouse(args.db, args.scale)
     bootstrap(warehouse)
-    app = Application(warehouse, token, operator)
+    app = Application(warehouse, token, operator, max_in_flight=args.max_in_flight)
     # Until here SIGTERM ends the process at once, and the next start recovers. uvicorn handles both signals while it
     # serves, and a later one must not cut the exit short. There is no close(): a second Ctrl-C can return while a
     # refresh still runs, and closing under it hangs.
     for stop in (signal.SIGINT, signal.SIGTERM):
         signal.signal(stop, signal.SIG_IGN)
     # workers=1: the warehouse allows one process, whatever WEB_CONCURRENCY says.
-    uvicorn.run(app, host=args.host, port=args.port, workers=1, limit_concurrency=64, access_log=False, proxy_headers=False, **tls)
+    uvicorn.run(
+        app, host=args.host, port=args.port, workers=1,
+        http=BoundedHTTPProtocol, limit_concurrency=args.max_connections,
+        access_log=False, proxy_headers=False, **tls,
+    )
 
 
 if __name__ == "__main__":

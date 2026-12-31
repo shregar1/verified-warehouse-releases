@@ -40,6 +40,7 @@ RESPONSES = {
     app.SecurityUnavailable: (503, "Security service unavailable"),
     app.AccessDenied: (403, "Access denied"),
     app.RateLimited: (429, "Rate limit exceeded"),
+    app.ServerBusy: (503, "All request slots are busy"),
 }
 
 

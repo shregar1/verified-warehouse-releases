@@ -6,6 +6,7 @@ File:
     __init__.py: Expose the package interface.
     abstraction.py: Define the common interface for tests.middlewares.
     test_access.py: Test access behavior.
+    test_compression.py: Verify content coding negotiation.
 
 Example:
     None.

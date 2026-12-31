@@ -27,6 +27,7 @@ from dependencies.services import accounts, releases
 from exceptions.app import ApplicationError, RateLimited
 from factories import DTOFactory, OrchestratorFactory
 from middlewares.access import Access
+from middlewares.compression import CompressionMiddleware
 from middlewares.request.context import RequestContextMiddleware
 from orchestrator.api.v1.releases import HealthOrchestrator
 from scripts.client import ReferenceClient
@@ -174,7 +175,7 @@ class InjectionTests(IDependencyTest, TestCase):
             None.
         """
         a, b = self.application(), self.application()
-        self.assertEqual([m.cls for m in a.user_middleware], [RequestContextMiddleware, Access])
+        self.assertEqual([m.cls for m in a.user_middleware], [RequestContextMiddleware, Access, CompressionMiddleware])
         self.assertIsNot(releases.resolve(a.state.services), releases.resolve(b.state.services))
         for key in ("security", "accounts", "credentials"):
             self.assertIs(

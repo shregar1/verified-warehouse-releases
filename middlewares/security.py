@@ -7,6 +7,7 @@ Class:
 
 Method:
     security_headers(scope) (Any | dict): Build defensive response headers for the selected transport.
+    retry_headers(scope) (dict): Reuse only safe bodyless HTTP/1.1 reads after a retryable denial.
     validate_transport(scope, headers, limit) (None): Validate the request transport and framing before handing off the body.
 
 Var:
@@ -49,6 +50,30 @@ def security_headers(scope):
     if scope["scheme"] == "https":
         return {**SECURITY, "Strict-Transport-Security": "max-age=31536000; includeSubDomains"}
     return SECURITY.copy()
+
+
+def retry_headers(scope):
+    """Reuse only safe bodyless HTTP/1.1 reads after a retryable denial.
+
+    Args:
+        scope (dict): HTTP request including raw ASGI headers.
+
+    Returns:
+        dict: Connection policy for a response sent before consuming the request body.
+
+    Raises:
+        None.
+    """
+    if scope["method"] == "GET" and scope.get("http_version") == "1.1":
+        for name, value in scope["headers"]:
+            if name in (b"content-length", b"transfer-encoding", b"expect", b"upgrade"):
+                break
+            if name == b"connection" and value.lower().strip() != b"keep-alive":
+                break
+        else:
+            scope["state"]["pause_retries"] = True
+            return {}
+    return {"Connection": "close"}
 
 
 def validate_transport(scope, headers, limit):

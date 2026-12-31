@@ -33,12 +33,13 @@ from abstractions.abstraction import (
 )
 from abstractions.dependency import dependency_scope
 from constants.request_headers import correlation_headers, verified_headers
-from controllers.responses import failure
+from controllers.responses import failure, prepare_failure
 from dependencies.dto import DTODependency
 from dependencies.exception import ExceptionDependency
 from dtos.middleware.request_context import PreRequestContext
+from exceptions.app import ServerBusy
 from middlewares.request.abstraction import IRequestMiddleware
-from middlewares.security import security_headers
+from middlewares.security import retry_headers, security_headers
 from utilities.hmac import DeviceHMAC
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,8 @@ class RequestContextMiddleware(IRequestMiddleware):
         pre_request_context_dto (DTODependency): Injected DTO dependency.
         app (Any): Application that owns the request lifecycle.
         signer (DeviceHMAC): Signer.
+        request_slots (RequestBudget): Shared budget for active HTTP requests.
+        busy (Callable): Render a correlated overload response.
 
     Methods:
         None.
@@ -91,12 +94,13 @@ class RequestContextMiddleware(IRequestMiddleware):
     """
     pre_request_context_dto = DTODependency(PreRequestContext)
 
-    def __init__(self, app, *, signer: DeviceHMAC):
+    def __init__(self, app, *, signer: DeviceHMAC, request_slots):
         """Initialize RequestContextMiddleware with app, signer.
 
         Args:
             app (Any): Application that owns the request lifecycle.
             signer (DeviceHMAC): Signer.
+            request_slots (RequestBudget): Shared budget for active HTTP requests.
 
         Returns:
             None.
@@ -106,6 +110,8 @@ class RequestContextMiddleware(IRequestMiddleware):
         """
         self.app = app
         self.signer = signer
+        self.request_slots = request_slots
+        self.busy = prepare_failure(ExceptionDependency.create(ServerBusy, retry_after=1))
 
     async def __call__(self, scope, receive, send):
         """Apply request context to the ASGI exchange.
@@ -156,9 +162,36 @@ class RequestContextMiddleware(IRequestMiddleware):
                 error = ExceptionDependency.create(HTTPException, 400, error)
                 headers = {**security_headers(scope), "Connection": "close"}
                 return await failure(scope, error, headers)(scope, receive, respond)
-            pre = self.pre_request_context_dto.from_verified(
-                urn, ref, fields["device_fingerprint"], fields["idempotency_key"]
-            )
-            state.update(pre_context=pre, request_context=pre)
-            request_fields.set({**request_fields.get(), "request_context": pre})
-            await self.app(scope, receive, respond)
+            # Authenticate the device and retain correlation even under saturation.
+            # Reject before creating the remaining dependencies or reading a body.
+            if not self.request_slots.acquire():
+                headers = {**security_headers(scope), **retry_headers(scope)}
+                busy = self.busy
+                if DTODependency(None) in scope["app"].dependency_overrides:
+                    busy = prepare_failure(ExceptionDependency.create(ServerBusy, retry_after=1))
+                return await busy(scope, headers)(scope, receive, send)
+            try:
+                pre = self.pre_request_context_dto.from_verified(
+                    urn, ref, fields["device_fingerprint"], fields["idempotency_key"]
+                )
+                state.update(pre_context=pre, request_context=pre)
+                request_fields.set({**request_fields.get(), "request_context": pre})
+                async def timeout():
+                    """Send the usual correlated failure envelope before headers are committed.
+
+                    Args:
+                        None.
+
+                    Returns:
+                        None.
+
+                    Raises:
+                        None.
+                    """
+                    error = ExceptionDependency.create(HTTPException, 504, "Read deadline exceeded")
+                    headers = {**security_headers(scope), "Connection": "close"}
+                    await failure(scope, error, headers)(scope, receive, respond)
+
+                await self.request_slots.dispatch(self.app, scope, receive, respond, timeout)
+            finally:
+                self.request_slots.release()
