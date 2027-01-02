@@ -114,6 +114,8 @@ class Warehouse(IService):
         self._publication_gate = Lock()
         self._pin_lock = Lock()
         self._pinning = 0
+        # Readers' copy of the active release. Anything that moves the active pointer must clear it under publish_lock.
+        self._current = None
         self.refresh_claims = set()
         self.claim_lock = Lock()
         self.admission_lock = Lock()
@@ -303,9 +305,10 @@ class Warehouse(IService):
                 self.publish_lock.acquire()
             self._pinning += 1
         try:
-            release = self.active()
+            release = self._current or self.active()
             if release.id is None:
                 raise ExceptionDependency.create(PublicationError, "No verified release is available")
+            self._current = release
             reader = RepositoryDependency("reader").resolve(
                 self.repository_factory, warehouse=self.storage, release=release
             )
@@ -465,6 +468,7 @@ class Warehouse(IService):
         manifest = dict(candidate.artifacts)
         release_id = uuid4().hex
         with self._publication_gate, self.publish_lock, self.storage.write() as connection:
+            self._current = None  # no reader can refill it until the commit or rollback releases the lock
             current = self.releases.current_id(connection)
             if current != candidate.base_id:
                 raise ExceptionDependency.create(

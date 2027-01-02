@@ -90,6 +90,9 @@ class WarehouseTests(IServiceTest, unittest.TestCase):
         test_demo_runs_from_a_fresh_database() (None): Verify that demo runs from a fresh database.
         test_second_process_cannot_open_an_owned_database() (None): Verify that second process cannot open an owned database.
         test_existing_warehouse_starts_without_the_tpch_extension() (None): Verify that existing warehouse starts without the tpch extension.
+        test_readers_reuse_the_release_until_a_publication() (None): Verify that readers reuse the release until a publication.
+        test_rejected_or_rolled_back_publication_keeps_readers_current() (None): Verify that rejected or rolled back publication keeps readers current.
+        test_first_publication_reaches_a_refused_reader() (None): Verify that first publication reaches a refused reader.
 
     Example:
         None.
@@ -1527,6 +1530,71 @@ with warehouse.connection() as first, warehouse.connection() as second:
             with self.assertRaises(duckdb.IOException):
                 reopened.storage.database.install_extension("tpch")
         self.assertEqual(reopened.reader().release, self.base)
+
+    def test_readers_reuse_the_release_until_a_publication(self):
+        """Verify that readers reuse the release until a publication.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        warehouse = self.warehouse
+        first = warehouse.reader()
+        with patch.object(warehouse, "active", side_effect=AssertionError("queried again")):
+            self.assertEqual(warehouse.reader().release, self.base)
+        published = warehouse.publish(warehouse.build(self.base, (SALES,)))
+        self.assertEqual(warehouse.reader().release, published)
+        self.assertEqual(first.release, self.base)
+
+    def test_rejected_or_rolled_back_publication_keeps_readers_current(self):
+        """Verify that rejected or rolled back publication keeps readers current.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        warehouse = self.warehouse
+        warehouse.reader()
+        stale = warehouse.build(self.base, (SALES,))
+        winner = warehouse.publish(warehouse.build(self.base, (SHARED,)))
+        warehouse.reader()
+        with self.assertRaises(StaleRelease):
+            warehouse.publish(stale)
+        self.assertEqual(warehouse.reader().release, winner)
+        candidate = warehouse.build(winner, (SALES,))
+        replay = object()  # fails while being saved, after the pointer has moved inside the transaction
+        with self.assertRaises(Exception):
+            warehouse.publish(candidate, replay=replay)
+        self.assertEqual(warehouse.reader().release, winner)
+
+    def test_first_publication_reaches_a_refused_reader(self):
+        """Verify that first publication reaches a refused reader.
+
+        Args:
+            None.
+
+        Returns:
+            None.
+
+        Raises:
+            None.
+        """
+        warehouse = Warehouse(self.path.with_name("fresh.duckdb"), 0.01)
+        self.addCleanup(warehouse.close)
+        with self.assertRaises(PublicationError):
+            warehouse.reader()
+        published = warehouse.publish(warehouse.build(warehouse.active(), ()))
+        self.assertEqual(warehouse.reader().release, published)
 
 
 if __name__ == "__main__":
