@@ -122,7 +122,7 @@ class ServerTests(IV1ControllerTest, unittest.TestCase):
                                           "dependencies": ["daily_region_sales", "daily_shipmode_performance"]})
 
         reader = warehouse.reader()
-        with patch.object(warehouse, "active", wraps=warehouse.active) as read:
+        with patch.object(warehouse, "reader", wraps=warehouse.reader) as read:
             body = client.get(f"/products/{REPORT}").json()["data"]
         read.assert_called_once()  # so count and sample come from one release
         self.assertEqual(body["release"], first["id"])
